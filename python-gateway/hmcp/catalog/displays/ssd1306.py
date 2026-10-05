@@ -13,6 +13,7 @@ class SSD1306(I2CDevice):
     interfaces=("i2c",),
     description="Monochrome OLED controller with common 128x64 initialization and framebuffer writes",
     default_address=0x3C,
+    candidate_addresses=(0x3C, 0x3D),
   )
 
   def __init__(self, client, width: int = 128, height: int = 64, **config):
