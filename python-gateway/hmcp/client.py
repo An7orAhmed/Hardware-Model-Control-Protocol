@@ -5,12 +5,16 @@ import struct
 from dataclasses import dataclass
 
 from .capabilities import Capability, has, names
+from .descriptors import BusInfo, BusType, DescriptorSummary, PinInfo, decode_bus, decode_pin, decode_summary
 from .protocol import Packet, decode, encode
 from .transport import Transport
 
 CMD_PING = 0x0001
 CMD_GET_DEVICE = 0x0100
 CMD_GET_CAPS = 0x0101
+CMD_GET_DESCRIPTOR = 0x0102
+CMD_GET_PIN_INFO = 0x0103
+CMD_GET_BUS_INFO = 0x0104
 CMD_GPIO_CONFIG = 0x0201
 CMD_GPIO_WRITE = 0x0202
 CMD_GPIO_READ = 0x0203
@@ -49,6 +53,7 @@ class HMCPClient:
     self.seq = 0
     self.lock = asyncio.Lock()
     self.device: DeviceInfo | None = None
+    self.descriptor: DescriptorSummary | None = None
 
   async def open(self) -> None:
     await self.transport.open()
@@ -100,9 +105,42 @@ class HMCPClient:
     self.device = DeviceInfo(vendor, family, device, fw, caps)
     return self.device
 
+  async def get_descriptor(self) -> DescriptorSummary:
+    try:
+      self.descriptor = decode_summary(await self.request(CMD_GET_DESCRIPTOR))
+    except ValueError as e:
+      raise HMCPError(str(e)) from e
+    return self.descriptor
+
+  async def get_pin_info(self, pin: int) -> PinInfo:
+    if pin < 0 or pin > 0xFFFF:
+      raise ValueError("pin must be in range 0..65535")
+    try:
+      return decode_pin(await self.request(CMD_GET_PIN_INFO, struct.pack("<H", pin)))
+    except ValueError as e:
+      raise HMCPError(str(e)) from e
+
+  async def get_bus_info(self, bus_type: int | BusType, index: int = 0) -> BusInfo:
+    kind = int(bus_type)
+    if kind < 0 or kind > 0xFF or index < 0 or index > 0xFF:
+      raise ValueError("bus type and index must fit in one byte")
+    try:
+      return decode_bus(await self.request(CMD_GET_BUS_INFO, struct.pack("<BB", kind, index)))
+    except ValueError as e:
+      raise HMCPError(str(e)) from e
+
+  async def list_pins(self) -> list[PinInfo]:
+    desc = self.descriptor or await self.get_descriptor()
+    return [await self.get_pin_info(pin) for pin in range(desc.pin_count)]
+
   async def discover(self) -> DeviceInfo:
     await self.ping()
-    return await self.get_device()
+    dev = await self.get_device()
+    try:
+      await self.get_descriptor()
+    except HMCPError:
+      self.descriptor = None
+    return dev
 
   async def gpio_config(self, pin: int, mode: int, pull: int = 0) -> None:
     self.require(Capability.GPIO)
