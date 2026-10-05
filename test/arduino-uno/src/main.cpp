@@ -2,6 +2,7 @@
 extern "C" {
 #include "hmcp.h"
 #include "hmcp_descriptor.h"
+#include "hmcp_hal.h"
 }
 
 static uint8_t rx[HMCP_HEADER_SIZE + HMCP_MAX_PAYLOAD + HMCP_CRC_SIZE];
@@ -10,6 +11,48 @@ static size_t pos = 0;
 
 static hmcp_status_t board_handler(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len) {
   return hmcp_descriptor_handle(&hmcp_board_arduino_uno, req, out, out_len);
+}
+
+static bool valid_uno_pin(uint16_t pin) {
+  return pin < hmcp_board_arduino_uno.pin_count;
+}
+
+static hmcp_status_t uno_gpio_config(uint16_t pin, uint8_t mode, uint8_t pull) {
+  if (!valid_uno_pin(pin))
+    return HMCP_ERR_INVALID_ARG;
+
+  if (mode == 0u) {
+    if (pull == 0u)
+      pinMode((uint8_t)pin, INPUT);
+    else if (pull == 1u)
+      pinMode((uint8_t)pin, INPUT_PULLUP);
+    else
+      return HMCP_ERR_UNSUPPORTED;
+    return HMCP_OK;
+  }
+
+  if (mode == 1u) {
+    if (pull != 0u)
+      return HMCP_ERR_INVALID_ARG;
+    pinMode((uint8_t)pin, OUTPUT);
+    return HMCP_OK;
+  }
+
+  return HMCP_ERR_INVALID_ARG;
+}
+
+static hmcp_status_t uno_gpio_write(uint16_t pin, uint8_t value) {
+  if (!valid_uno_pin(pin))
+    return HMCP_ERR_INVALID_ARG;
+  digitalWrite((uint8_t)pin, value ? HIGH : LOW);
+  return HMCP_OK;
+}
+
+static hmcp_status_t uno_gpio_read(uint16_t pin, uint8_t *value) {
+  if (!valid_uno_pin(pin) || !value)
+    return HMCP_ERR_INVALID_ARG;
+  *value = digitalRead((uint8_t)pin) == HIGH ? 1u : 0u;
+  return HMCP_OK;
 }
 
 static void handle_pkt() {
@@ -40,6 +83,12 @@ void setup() {
   d.caps = 0;
   hmcp_set_device(&d);
   hmcp_set_handler(board_handler);
+
+  hmcp_gpio_hal_t gpio;
+  gpio.config = uno_gpio_config;
+  gpio.write = uno_gpio_write;
+  gpio.read = uno_gpio_read;
+  hmcp_hal_register_gpio(&gpio);
 }
 
 void loop() {
