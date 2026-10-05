@@ -1,4 +1,5 @@
 #include "hmcp.h"
+#include "hmcp_hal.h"
 #include <string.h>
 
 static hmcp_device_t dev;
@@ -92,7 +93,21 @@ void hmcp_set_handler(hmcp_handler_t handler) {
   ext_handler = handler;
 }
 
+void hmcp_add_capabilities(uint32_t caps) {
+  dev.caps |= caps;
+}
+
+void hmcp_remove_capabilities(uint32_t caps) {
+  dev.caps &= ~caps;
+}
+
+uint32_t hmcp_get_capabilities(void) {
+  return dev.caps;
+}
+
 hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len) {
+  hmcp_status_t st;
+
   if (!req || !out || !out_len)
     return HMCP_ERR_INVALID_ARG;
 
@@ -122,6 +137,10 @@ hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *ou
     *out_len = 4;
     return HMCP_OK;
   }
+
+  st = hmcp_hal_dispatch(req, out, out_len);
+  if (st != HMCP_ERR_UNSUPPORTED)
+    return st;
 
   if (ext_handler)
     return ext_handler(req, out, out_len);
