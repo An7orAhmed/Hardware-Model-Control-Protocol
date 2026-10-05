@@ -15,6 +15,7 @@ class AT24Cxx(I2CDevice):
     interfaces=("i2c",),
     description="Generic AT24/24Cxx EEPROM driver with configurable address width and page size",
     default_address=0x50,
+    candidate_addresses=tuple(range(0x50, 0x58)),
   )
 
   def __init__(self, client, address_bytes: int = 2, page_size: int = 32, write_cycle_ms: int = 5, **config):
