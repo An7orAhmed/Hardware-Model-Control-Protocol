@@ -17,6 +17,7 @@ static uint8_t interrupt_registered;
 static uint8_t i2c_registered;
 static uint8_t spi_registered;
 static uint8_t uart_registered;
+static uint8_t uart_reserved[32];
 
 static uint16_t rd16(const uint8_t *p) {
   return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -32,6 +33,26 @@ static uint32_t rd32(const uint8_t *p) {
 static void wr16(uint8_t *p, uint16_t v) {
   p[0] = (uint8_t)(v & 0xffu);
   p[1] = (uint8_t)(v >> 8);
+}
+
+static uint8_t uart_reservation_mask(uint8_t bus) {
+  return (uint8_t)(1u << (bus & 7u));
+}
+
+hmcp_status_t hmcp_hal_reserve_uart(uint8_t bus) {
+  uint8_t *slot = &uart_reserved[bus >> 3];
+  uint8_t mask = uart_reservation_mask(bus);
+  if ((*slot & mask) != 0u) return HMCP_ERR_CONFLICT;
+  *slot = (uint8_t)(*slot | mask);
+  return HMCP_OK;
+}
+
+void hmcp_hal_release_uart(uint8_t bus) {
+  uart_reserved[bus >> 3] = (uint8_t)(uart_reserved[bus >> 3] & (uint8_t)~uart_reservation_mask(bus));
+}
+
+uint8_t hmcp_hal_uart_is_reserved(uint8_t bus) {
+  return (uart_reserved[bus >> 3] & uart_reservation_mask(bus)) != 0u ? 1u : 0u;
 }
 
 void hmcp_hal_register_gpio(const hmcp_gpio_hal_t *gpio) {
@@ -210,30 +231,36 @@ hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t
       return HMCP_OK;
 
     case HMCP_CMD_UART_INIT:
-      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       if (req->len != 8u) return HMCP_ERR_INVALID_ARG;
+      bus = req->payload[0];
       if (rd32(req->payload + 1) == 0u || req->payload[5] < 5u || req->payload[5] > 9u || req->payload[6] < 1u || req->payload[6] > 2u || req->payload[7] > 2u)
         return HMCP_ERR_INVALID_ARG;
+      if (hmcp_hal_uart_is_reserved(bus)) return HMCP_ERR_CONFLICT;
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       *out_len = 0u;
-      return uart_hal.init(req->payload[0], rd32(req->payload + 1), req->payload[5], req->payload[6], req->payload[7]);
+      return uart_hal.init(bus, rd32(req->payload + 1), req->payload[5], req->payload[6], req->payload[7]);
 
     case HMCP_CMD_UART_WRITE:
-      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       if (req->len < 1u) return HMCP_ERR_INVALID_ARG;
+      bus = req->payload[0];
+      if (hmcp_hal_uart_is_reserved(bus)) return HMCP_ERR_CONFLICT;
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       actual_len = 0u;
-      st = uart_hal.write(req->payload[0], req->payload + 1, (uint16_t)(req->len - 1u), &actual_len);
+      st = uart_hal.write(bus, req->payload + 1, (uint16_t)(req->len - 1u), &actual_len);
       if (st != HMCP_OK) return st;
       if (actual_len != (uint16_t)(req->len - 1u)) return HMCP_ERR_INTERNAL;
       *out_len = 0u;
       return HMCP_OK;
 
     case HMCP_CMD_UART_READ:
-      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       if (req->len != 3u) return HMCP_ERR_INVALID_ARG;
+      bus = req->payload[0];
       len = rd16(req->payload + 1);
       if (len > 255u) return HMCP_ERR_INVALID_ARG;
+      if (hmcp_hal_uart_is_reserved(bus)) return HMCP_ERR_CONFLICT;
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
       actual_len = 0u;
-      st = uart_hal.read(req->payload[0], out, len, &actual_len);
+      st = uart_hal.read(bus, out, len, &actual_len);
       if (st != HMCP_OK) return st;
       if (actual_len > len) return HMCP_ERR_INTERNAL;
       *out_len = actual_len;
