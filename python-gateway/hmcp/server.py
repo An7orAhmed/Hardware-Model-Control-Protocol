@@ -116,6 +116,18 @@ async def hmcp_get_bus_info(bus_type: str, index: int, ctx: Context[GatewayState
 
 
 @mcp.tool()
+async def hmcp_next_event(timeout_ms: int, ctx: Context[GatewayState]) -> dict:
+  """Wait for the next queued HMCP asynchronous event."""
+  if timeout_ms < 0 or timeout_ms > 60000:
+    raise ValueError("timeout_ms must be in range 0..60000")
+  event = await _client(ctx).next_event(timeout_ms / 1000.0)
+  data = asdict(event)
+  data["payload_hex"] = event.payload.hex().upper()
+  del data["payload"]
+  return data
+
+
+@mcp.tool()
 async def gpio_config(pin: int, mode: int, pull: int, ctx: Context[GatewayState]) -> dict:
   await _client(ctx).gpio_config(pin, mode, pull)
   return {"ok": True, "pin": pin, "mode": mode, "pull": pull}
@@ -133,17 +145,41 @@ async def gpio_read(pin: int, ctx: Context[GatewayState]) -> dict:
 
 
 @mcp.tool()
+async def gpio_watch(pin: int, edge: int, ctx: Context[GatewayState]) -> dict:
+  """Subscribe to GPIO edges. edge: 1=rising, 2=falling, 3=change."""
+  await _client(ctx).gpio_watch(pin, edge)
+  return {"ok": True, "pin": pin, "edge": edge}
+
+
+@mcp.tool()
+async def gpio_unwatch(pin: int, ctx: Context[GatewayState]) -> dict:
+  await _client(ctx).gpio_unwatch(pin)
+  return {"ok": True, "pin": pin}
+
+
+@mcp.tool()
 async def adc_read(channel: int, ctx: Context[GatewayState]) -> dict:
-  """Read one ADC channel and return the raw conversion value."""
   value = await _client(ctx).adc_read(channel)
   return {"channel": channel, "value": value}
 
 
 @mcp.tool()
 async def pwm_write(pin: int, value: int, max_value: int, ctx: Context[GatewayState]) -> dict:
-  """Write a normalized PWM value. value is scaled against max_value by the target HAL."""
   await _client(ctx).pwm_write(pin, value, max_value)
   return {"ok": True, "pin": pin, "value": value, "max_value": max_value}
+
+
+@mcp.tool()
+async def timer_start(timer_id: int, period_ms: int, periodic: bool, ctx: Context[GatewayState]) -> dict:
+  """Start a one-shot or periodic HMCP timer that emits TIMER events."""
+  await _client(ctx).timer_start(timer_id, period_ms, periodic)
+  return {"ok": True, "timer_id": timer_id, "period_ms": period_ms, "periodic": periodic}
+
+
+@mcp.tool()
+async def timer_stop(timer_id: int, ctx: Context[GatewayState]) -> dict:
+  await _client(ctx).timer_stop(timer_id)
+  return {"ok": True, "timer_id": timer_id}
 
 
 @mcp.tool()
