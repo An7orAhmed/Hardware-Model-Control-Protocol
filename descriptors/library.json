@@ -1,0 +1,12 @@
+{
+  "name": "HMCP Descriptors",
+  "version": "0.1.0",
+  "description": "Chip and board descriptors for Hardware Model Control Protocol",
+  "keywords": ["hmcp", "descriptor", "mcu", "board"],
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}
