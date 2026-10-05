@@ -4,10 +4,19 @@
 extern "C" {
 #include "hmcp.h"
 #include "hmcp_descriptor.h"
+#include "hmcp_event.h"
 #include "hmcp_hal.h"
 }
 
 #define HMCP_UNO_WIRE_MAX 32u
+#define HMCP_UNO_TIMER_COUNT 4u
+
+typedef struct {
+  uint8_t active;
+  uint8_t periodic;
+  uint32_t period_ms;
+  uint32_t deadline_ms;
+} uno_timer_t;
 
 static uint8_t rx[HMCP_HEADER_SIZE + HMCP_MAX_PAYLOAD + HMCP_CRC_SIZE];
 static uint8_t tx[HMCP_HEADER_SIZE + HMCP_MAX_PAYLOAD + HMCP_CRC_SIZE];
@@ -15,6 +24,9 @@ static size_t pos = 0;
 static uint32_t spi_speed_hz = 1000000ul;
 static uint8_t spi_mode = 0u;
 static uint8_t spi_bit_order = 0u;
+static uno_timer_t timers[HMCP_UNO_TIMER_COUNT];
+static volatile uint8_t watch_d2;
+static volatile uint8_t watch_d3;
 
 static hmcp_status_t board_handler(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len) {
   return hmcp_descriptor_handle(&hmcp_board_arduino_uno, req, out, out_len);
@@ -71,6 +83,59 @@ static hmcp_status_t uno_pwm_write(uint16_t pin, uint16_t value, uint16_t max_va
   return HMCP_OK;
 }
 
+static hmcp_status_t uno_timer_start(uint8_t timer_id, uint32_t period_ms, uint8_t periodic) {
+  if (timer_id >= HMCP_UNO_TIMER_COUNT || period_ms == 0u || periodic > 1u)
+    return HMCP_ERR_INVALID_ARG;
+  timers[timer_id].active = 1u;
+  timers[timer_id].periodic = periodic;
+  timers[timer_id].period_ms = period_ms;
+  timers[timer_id].deadline_ms = millis() + period_ms;
+  return HMCP_OK;
+}
+
+static hmcp_status_t uno_timer_stop(uint8_t timer_id) {
+  if (timer_id >= HMCP_UNO_TIMER_COUNT)
+    return HMCP_ERR_INVALID_ARG;
+  timers[timer_id].active = 0u;
+  return HMCP_OK;
+}
+
+static void emit_gpio_isr(uint8_t pin) {
+  hmcp_event_emit_gpio(pin, digitalRead(pin) == HIGH ? 1u : 0u, millis());
+}
+
+static void uno_isr_d2() { if (watch_d2) emit_gpio_isr(2u); }
+static void uno_isr_d3() { if (watch_d3) emit_gpio_isr(3u); }
+
+static hmcp_status_t uno_gpio_watch(uint16_t pin, uint8_t edge) {
+  int mode;
+  if ((pin != 2u && pin != 3u) || edge < 1u || edge > 3u)
+    return HMCP_ERR_INVALID_ARG;
+  mode = edge == 1u ? RISING : (edge == 2u ? FALLING : CHANGE);
+  if (pin == 2u) {
+    watch_d2 = 1u;
+    attachInterrupt(digitalPinToInterrupt(2), uno_isr_d2, mode);
+  } else {
+    watch_d3 = 1u;
+    attachInterrupt(digitalPinToInterrupt(3), uno_isr_d3, mode);
+  }
+  return HMCP_OK;
+}
+
+static hmcp_status_t uno_gpio_unwatch(uint16_t pin) {
+  if (pin == 2u) {
+    detachInterrupt(digitalPinToInterrupt(2));
+    watch_d2 = 0u;
+    return HMCP_OK;
+  }
+  if (pin == 3u) {
+    detachInterrupt(digitalPinToInterrupt(3));
+    watch_d3 = 0u;
+    return HMCP_OK;
+  }
+  return HMCP_ERR_INVALID_ARG;
+}
+
 static hmcp_status_t uno_i2c_init(uint8_t bus, uint32_t speed_hz) {
   if (bus != 0u || speed_hz == 0u || speed_hz > 400000ul) return HMCP_ERR_INVALID_ARG;
   Wire.begin(); Wire.setClock(speed_hz); return HMCP_OK;
@@ -123,7 +188,33 @@ static void handle_pkt() {
   if (st != HMCP_OK) return;
   st = hmcp_dispatch(&p, body + 1, &body_len);
   body[0] = (uint8_t)st;
-  size_t n = hmcp_encode(0x01, p.seq, p.cmd, body, body_len + 1, tx, sizeof(tx));
+  size_t n = hmcp_encode(HMCP_FLAG_RESPONSE, p.seq, p.cmd, body, body_len + 1, tx, sizeof(tx));
+  if (n) Serial.write(tx, n);
+}
+
+static void service_timers() {
+  uint32_t now = millis();
+  for (uint8_t i = 0; i < HMCP_UNO_TIMER_COUNT; ++i) {
+    if (!timers[i].active || (int32_t)(now - timers[i].deadline_ms) < 0)
+      continue;
+    if (timers[i].periodic)
+      timers[i].deadline_ms += timers[i].period_ms;
+    else
+      timers[i].active = 0u;
+    noInterrupts();
+    hmcp_event_emit_timer(i, now);
+    interrupts();
+  }
+}
+
+static void flush_events() {
+  hmcp_event_t event;
+  uint8_t have;
+  noInterrupts();
+  have = hmcp_event_pop(&event);
+  interrupts();
+  if (!have) return;
+  size_t n = hmcp_encode(HMCP_FLAG_EVENT, 0u, event.cmd, event.payload, event.len, tx, sizeof(tx));
   if (n) Serial.write(tx, n);
 }
 
@@ -141,16 +232,16 @@ void setup() {
 
   hmcp_gpio_hal_t gpio = { uno_gpio_config, uno_gpio_write, uno_gpio_read };
   hmcp_hal_register_gpio(&gpio);
-
   hmcp_adc_hal_t adc = { uno_adc_read };
   hmcp_hal_register_adc(&adc);
-
   hmcp_pwm_hal_t pwm = { uno_pwm_write };
   hmcp_hal_register_pwm(&pwm);
-
+  hmcp_timer_hal_t timer = { uno_timer_start, uno_timer_stop };
+  hmcp_hal_register_timer(&timer);
+  hmcp_interrupt_hal_t interrupt_hal = { uno_gpio_watch, uno_gpio_unwatch };
+  hmcp_hal_register_interrupt(&interrupt_hal);
   hmcp_i2c_hal_t i2c = { uno_i2c_init, uno_i2c_write, uno_i2c_read, uno_i2c_write_read };
   hmcp_hal_register_i2c(&i2c);
-
   hmcp_spi_hal_t spi = { uno_spi_init, uno_spi_transfer };
   hmcp_hal_register_spi(&spi);
 }
@@ -167,4 +258,6 @@ void loop() {
       if (pos == total) { handle_pkt(); pos = 0; }
     }
   }
+  service_timers();
+  flush_events();
 }
