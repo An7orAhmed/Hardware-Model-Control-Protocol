@@ -31,7 +31,7 @@ LICENSE
 README.md
 ```
 
-`hmcp-core` is a reusable protocol library, not a complete firmware image. Board firmware should link the core, register a descriptor, and provide platform-specific peripheral handlers.
+`hmcp-core` is a reusable protocol library, not a complete firmware image. Board firmware links the core, registers a descriptor, and registers platform HAL implementations for executable peripherals.
 
 ## Architecture
 
@@ -50,22 +50,17 @@ UART / USB / I2C / SPI / CAN / BLE / WiFi / other transport
 MCU + hmcp-core
         |
         +-- descriptor layer
-        +-- GPIO / ADC / DAC
-        +-- PWM / timers
-        +-- I2C / SPI / UART
-        +-- CAN / DMA / storage / device-specific hardware
+        +-- HAL execution layer
+        +-- GPIO / ADC / PWM
+        +-- I2C / SPI / UART / ...
 ```
 
-The wire format is binary. Hex is only used as a human-readable representation for debugging and gateway tools.
-
 ## Supported devices and descriptors
-
-Descriptors are stored inside `hmcp-core/src/descriptors/` so chip-level information and board-level routing stay separate.
 
 | Type | Device | Descriptor file | Status |
 | --- | --- | --- | --- |
 | Chip | ATmega328P | `hmcp-core/src/descriptors/chips/atmega328p.c` | Initial descriptor |
-| Board | Arduino Uno | `hmcp-core/src/descriptors/boards/arduino_uno.c` | Initial descriptor + PlatformIO test |
+| Board | Arduino Uno | `hmcp-core/src/descriptors/boards/arduino_uno.c` | Descriptor + PlatformIO reference target |
 
 ### Arduino Uno descriptor summary
 
@@ -78,20 +73,20 @@ Descriptors are stored inside `hmcp-core/src/descriptors/` so chip-level informa
 | SPI buses | 1 |
 | UART buses | 1 |
 
-The descriptor represents physical board capabilities and routing. It does not automatically mean every peripheral has an executable HMCP driver registered.
+Physical descriptors and executable capabilities are intentionally separate. A descriptor may report a silicon/board feature even when the current firmware has not registered a HAL for it.
 
 ## Peripheral support
 
-| Peripheral | Command space | Descriptor support | Gateway API | MCU execution status |
+| Peripheral | Command space | Descriptor support | Gateway API | Arduino Uno execution |
 | --- | --- | --- | --- | --- |
-| GPIO | `0x0200..0x02FF` | Pin capability flags | Typed tools | Planned HAL handler |
-| ADC | `0x0300..0x03FF` | ADC channel mapping | Capability discovery | Planned |
-| DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | Planned |
-| PWM | `0x0500..0x05FF` | PWM channel mapping | Capability discovery | Planned |
+| GPIO | `0x0200..0x02FF` | Pin capability flags | Typed tools | ✅ |
+| ADC | `0x0300..0x03FF` | ADC channel mapping | `adc_read` | ✅ 6 channels, 10-bit |
+| DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | ❌ |
+| PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ normalized to 8-bit Arduino PWM |
 | Timer | `0x0600..0x06FF` | Supported by schema | Capability discovery | Planned |
-| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools | Planned HAL handler |
-| SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | Planned HAL handler |
-| UART | `0x0900..0x09FF` | Bus routing + max baud | Typed tools | Planned HAL handler |
+| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools | ✅ up to 400 kHz |
+| SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ up to 8 MHz |
+| UART | `0x0900..0x09FF` | Bus routing + max baud | Typed tools | Descriptor only; UART0 is HMCP transport |
 | CAN | `0x0A00..0x0AFF` | Bus descriptor type defined | Capability discovery | Planned |
 | Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | Future event tools | Planned |
 | DMA | `0x0C00..0x0CFF` | Capability bit defined | Capability discovery | Planned |
@@ -102,7 +97,7 @@ The descriptor represents physical board capabilities and routing. It does not a
 
 ## HMCP capability bitmap
 
-A capability bit means that the connected device can execute that HMCP feature. Physical silicon features may still appear in descriptors even when the executable capability bit is not enabled yet.
+A capability bit means the connected firmware can execute that HMCP feature now.
 
 | Bit | Capability | Purpose |
 | ---: | --- | --- |
@@ -133,19 +128,15 @@ A capability bit means that the connected device can execute that HMCP feature. 
 
 ## Descriptor commands
 
-The current descriptor layer provides compact binary discovery commands that the Python gateway converts into agent-friendly objects.
-
 | Command | Purpose |
 | --- | --- |
 | `GET_DEVICE` | Device identity and firmware version |
 | `GET_CAPS` | Executable HMCP capability bitmap |
 | `GET_DESCRIPTOR` | Board/device resource summary |
-| `GET_PIN_INFO` | Pin capabilities and ADC/PWM channel mapping |
+| `GET_PIN_INFO` | Pin capabilities and ADC/PWM mappings |
 | `GET_BUS_INFO` | I2C/SPI/UART/CAN routing and speed information |
 
 ## Example: Arduino Uno over serial
-
-The repository includes a PlatformIO test project at `test/arduino-uno`.
 
 Build and flash:
 
@@ -154,7 +145,16 @@ cd test/arduino-uno
 pio run -t upload
 ```
 
-Install and run the gateway:
+Run the hardware smoke test:
+
+```bash
+python3 -m pip install pyserial
+python3 smoke.py /dev/tty.usbmodemXXXX
+```
+
+The smoke test verifies GPIO, ADC, and PWM execution. It reads A0 and drives PWM on D9 before disabling it.
+
+Install and run the MCP gateway:
 
 ```bash
 cd ../../python-gateway
@@ -166,7 +166,7 @@ hmcp-gateway \
   --baud 115200
 ```
 
-For a network-accessible MCP endpoint:
+For network agents:
 
 ```bash
 hmcp-gateway \
@@ -177,30 +177,31 @@ hmcp-gateway \
   --http-port 8000
 ```
 
-The MCP endpoint is then available at:
+MCP endpoint:
 
 ```text
 http://127.0.0.1:8000/mcp
 ```
 
-An agent can first inspect the board before taking actions, for example:
+Example agent workflow:
 
 ```text
 1. hmcp_get_device()
 2. hmcp_get_capabilities()
 3. hmcp_get_descriptor()
 4. hmcp_list_pins()
-5. hmcp_get_pin_info(pin=11)
-6. hmcp_get_bus_info(type="spi", index=0)
+5. adc_read(channel=0)
+6. hmcp_get_pin_info(pin=9)
+7. pwm_write(pin=9, value=128, max_value=255)
 ```
 
-A typical agent request could be:
+Example natural-language task:
 
 ```text
-Inspect the connected board, find a PWM-capable output pin, and tell me which pin you would use.
+Inspect the connected board, read analog channel A0, choose a valid PWM pin, and set it to approximately 50% duty cycle.
 ```
 
-The agent can use the descriptor data to choose a physically valid pin without hard-coding Arduino Uno knowledge.
+The agent can derive valid pins and resources from descriptor data instead of hard-coding Arduino Uno knowledge.
 
 ## Current status
 
@@ -208,20 +209,20 @@ Implemented foundations include:
 
 - binary packet framing and CRC16
 - request/response sequence correlation
-- device and capability discovery
-- chip and board descriptor architecture
-- Arduino Uno / ATmega328P descriptors
+- chip and board descriptors
 - pin and bus discovery
-- Python packet encoder/decoder
+- dynamic executable capability advertisement
+- HAL execution for GPIO, ADC, PWM, I2C, and SPI
+- Arduino Uno reference HAL implementation
 - serial HMCP transport
-- HMCP client abstraction
-- MCP gateway with stdio and Streamable HTTP entry points
-- typed gateway APIs for GPIO, I2C, SPI, and UART
-- raw HMCP command access for development and extensions
+- Python HMCP client
+- MCP gateway with stdio and Streamable HTTP
+- typed gateway tools for GPIO, ADC, PWM, I2C, SPI, and UART
+- raw HMCP calls for development and extensions
 
-The next major layer is platform HAL registration so executable GPIO, ADC, PWM, I2C, SPI, UART, and other peripheral handlers can be plugged into `hmcp-core` without making the protocol engine board-specific.
+Next areas include timers, interrupt/event subscriptions, streaming, spare-UART targets, CAN, and resource ownership/conflict management.
 
-See `docs/` for the protocol design and wire-level details.
+See `docs/` for wire-level and HAL details.
 
 ## License
 
