@@ -8,6 +8,7 @@ from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 
 from .client import HMCPClient
+from .descriptors import BusType
 from .transport import SerialTransport
 
 
@@ -56,6 +57,13 @@ def _bytes(value: str) -> bytes:
     raise ValueError("hex data must contain valid hexadecimal bytes") from e
 
 
+def _bus_type(value: str) -> BusType:
+  try:
+    return BusType[value.strip().upper()]
+  except KeyError as e:
+    raise ValueError("bus_type must be one of: i2c, spi, uart, can") from e
+
+
 @mcp.tool()
 async def hmcp_ping(ctx: Context[GatewayState]) -> dict:
   """Check whether the connected HMCP device is responding."""
@@ -83,6 +91,42 @@ async def hmcp_get_capabilities(ctx: Context[GatewayState]) -> dict:
     "hex": f"0x{dev.caps:08X}" if dev else "0x00000000",
     "features": dev.capabilities if dev else []
   }
+
+
+@mcp.tool()
+async def hmcp_get_descriptor(ctx: Context[GatewayState]) -> dict:
+  """Return the board descriptor summary including pin and bus counts."""
+  desc = await _client(ctx).get_descriptor()
+  return asdict(desc)
+
+
+@mcp.tool()
+async def hmcp_get_pin_info(pin: int, ctx: Context[GatewayState]) -> dict:
+  """Return physical capabilities and channel mappings for one board pin."""
+  info = await _client(ctx).get_pin_info(pin)
+  data = asdict(info)
+  data["capabilities"] = info.capabilities
+  return data
+
+
+@mcp.tool()
+async def hmcp_list_pins(ctx: Context[GatewayState]) -> list[dict]:
+  """Return descriptor information for every board pin."""
+  result = []
+  for info in await _client(ctx).list_pins():
+    data = asdict(info)
+    data["capabilities"] = info.capabilities
+    result.append(data)
+  return result
+
+
+@mcp.tool()
+async def hmcp_get_bus_info(bus_type: str, index: int, ctx: Context[GatewayState]) -> dict:
+  """Return bus speed and pin routing for an I2C, SPI, UART, or CAN instance."""
+  info = await _client(ctx).get_bus_info(_bus_type(bus_type), index)
+  data = asdict(info)
+  data["type_name"] = info.type_name
+  return data
 
 
 @mcp.tool()
