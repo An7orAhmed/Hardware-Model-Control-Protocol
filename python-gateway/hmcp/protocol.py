@@ -4,6 +4,8 @@ import struct
 MAGIC = 0xA5
 VERSION = 0x01
 MAX_PAYLOAD = 256
+FLAG_RESPONSE = 0x01
+FLAG_EVENT = 0x02
 HDR = struct.Struct("<BBBBHH")
 
 
@@ -18,6 +20,14 @@ class Packet:
   cmd: int
   payload: bytes = b""
   version: int = VERSION
+
+  @property
+  def is_event(self) -> bool:
+    return bool(self.flags & FLAG_EVENT)
+
+  @property
+  def is_response(self) -> bool:
+    return bool(self.flags & FLAG_RESPONSE)
 
 
 def crc16(data: bytes) -> int:
