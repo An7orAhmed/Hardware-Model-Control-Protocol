@@ -8,6 +8,7 @@ static hmcp_timer_hal_t timer_hal;
 static hmcp_interrupt_hal_t interrupt_hal;
 static hmcp_i2c_hal_t i2c_hal;
 static hmcp_spi_hal_t spi_hal;
+static hmcp_uart_hal_t uart_hal;
 static uint8_t gpio_registered;
 static uint8_t adc_registered;
 static uint8_t pwm_registered;
@@ -15,6 +16,7 @@ static uint8_t timer_registered;
 static uint8_t interrupt_registered;
 static uint8_t i2c_registered;
 static uint8_t spi_registered;
+static uint8_t uart_registered;
 
 static uint16_t rd16(const uint8_t *p) {
   return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -73,6 +75,12 @@ void hmcp_hal_register_spi(const hmcp_spi_hal_t *spi) {
   spi_hal = *spi; spi_registered = 1u; hmcp_add_capabilities(HMCP_CAP_SPI);
 }
 void hmcp_hal_unregister_spi(void) { memset(&spi_hal, 0, sizeof(spi_hal)); spi_registered = 0u; hmcp_remove_capabilities(HMCP_CAP_SPI); }
+
+void hmcp_hal_register_uart(const hmcp_uart_hal_t *uart) {
+  if (!uart || !uart->init || !uart->write || !uart->read) return;
+  uart_hal = *uart; uart_registered = 1u; hmcp_add_capabilities(HMCP_CAP_UART);
+}
+void hmcp_hal_unregister_uart(void) { memset(&uart_hal, 0, sizeof(uart_hal)); uart_registered = 0u; hmcp_remove_capabilities(HMCP_CAP_UART); }
 
 hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len) {
   uint16_t pin, address, len, write_len, read_len, actual_len, adc_value, pwm_value, pwm_max;
@@ -199,6 +207,36 @@ hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t
       st = spi_hal.transfer(bus, req->payload + 3, out, len);
       if (st != HMCP_OK) return st;
       *out_len = len;
+      return HMCP_OK;
+
+    case HMCP_CMD_UART_INIT:
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 8u) return HMCP_ERR_INVALID_ARG;
+      if (rd32(req->payload + 1) == 0u || req->payload[5] < 5u || req->payload[5] > 9u || req->payload[6] < 1u || req->payload[6] > 2u || req->payload[7] > 2u)
+        return HMCP_ERR_INVALID_ARG;
+      *out_len = 0u;
+      return uart_hal.init(req->payload[0], rd32(req->payload + 1), req->payload[5], req->payload[6], req->payload[7]);
+
+    case HMCP_CMD_UART_WRITE:
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len < 1u) return HMCP_ERR_INVALID_ARG;
+      actual_len = 0u;
+      st = uart_hal.write(req->payload[0], req->payload + 1, (uint16_t)(req->len - 1u), &actual_len);
+      if (st != HMCP_OK) return st;
+      if (actual_len != (uint16_t)(req->len - 1u)) return HMCP_ERR_INTERNAL;
+      *out_len = 0u;
+      return HMCP_OK;
+
+    case HMCP_CMD_UART_READ:
+      if (!uart_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 3u) return HMCP_ERR_INVALID_ARG;
+      len = rd16(req->payload + 1);
+      if (len > 255u) return HMCP_ERR_INVALID_ARG;
+      actual_len = 0u;
+      st = uart_hal.read(req->payload[0], out, len, &actual_len);
+      if (st != HMCP_OK) return st;
+      if (actual_len > len) return HMCP_ERR_INTERNAL;
+      *out_len = actual_len;
       return HMCP_OK;
 
     default:
