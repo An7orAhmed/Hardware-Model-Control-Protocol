@@ -18,9 +18,10 @@ The protocol is designed for low resource microcontrollers where JSON, plain tex
 ## Repository
 
 ```text
-firmware/
+hmcp-core/
 python-gateway/
 docs/
+test/
 README.md
 ```
 
@@ -52,5 +53,7 @@ The wire format is binary. Hex is only a human readable representation for debug
 ## Current status
 
 The first implementation includes the packet codec, CRC16, request correlation, device discovery commands, common command ID ranges and a Python compatible encoder and decoder.
+
+The reusable MCU protocol library lives in `hmcp-core/`. Board specific firmware and test applications should consume that core rather than treating it as a complete firmware image.
 
 See `docs/` for the protocol design.
