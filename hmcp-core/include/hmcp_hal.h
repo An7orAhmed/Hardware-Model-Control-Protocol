@@ -57,6 +57,13 @@ void hmcp_hal_register_spi(const hmcp_spi_hal_t *spi);
 void hmcp_hal_unregister_spi(void);
 void hmcp_hal_register_uart(const hmcp_uart_hal_t *uart);
 void hmcp_hal_unregister_uart(void);
+
+/* Reserve a UART bus for the HMCP transport or another exclusive subsystem.
+ * Reserved buses return HMCP_ERR_CONFLICT for UART_INIT/WRITE/READ. */
+hmcp_status_t hmcp_hal_reserve_uart(uint8_t bus);
+void hmcp_hal_release_uart(uint8_t bus);
+uint8_t hmcp_hal_uart_is_reserved(uint8_t bus);
+
 hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
 
 #ifdef __cplusplus
