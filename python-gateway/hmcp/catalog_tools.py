@@ -2,13 +2,15 @@ from __future__ import annotations
 
 import json
 
+from mcp.server.mcpserver import Context
+
 from .catalog.manager import DeviceManager
 
 
 def register_catalog_tools(mcp, get_client):
   managers = {}
 
-  def manager(ctx):
+  def manager(ctx: Context):
     client = get_client(ctx)
     key = id(client)
     if key not in managers:
@@ -16,12 +18,12 @@ def register_catalog_tools(mcp, get_client):
     return managers[key]
 
   @mcp.tool()
-  async def gateway_catalog_list(ctx) -> list[dict]:
+  async def gateway_catalog_list(ctx: Context) -> list[dict]:
     """List gateway-side predefined sensors, displays, chips, expanders and their supported high-level operations."""
     return manager(ctx).catalog()
 
   @mcp.tool()
-  async def gateway_device_call(device: str, operation: str, config_json: str, args_json: str, ctx) -> dict:
+  async def gateway_device_call(device: str, operation: str, config_json: str, args_json: str, ctx: Context) -> dict:
     """Run a predefined gateway device sequence. config_json selects bus/address/options; args_json supplies operation arguments. Hex byte arguments use a *_hex field name."""
     try:
       config = json.loads(config_json) if config_json.strip() else {}
