@@ -293,14 +293,32 @@ class HMCPClient:
 
   async def uart_init(self, bus: int, baud: int, data_bits: int = 8, stop_bits: int = 1, parity: int = 0) -> None:
     self.require(Capability.UART)
+    if bus < 0 or bus > 0xFF:
+      raise ValueError("bus must be in range 0..255")
+    if baud <= 0 or baud > 0xFFFFFFFF:
+      raise ValueError("baud must be in range 1..4294967295")
+    if data_bits < 5 or data_bits > 9:
+      raise ValueError("data_bits must be in range 5..9")
+    if stop_bits not in (1, 2):
+      raise ValueError("stop_bits must be 1 or 2")
+    if parity not in (0, 1, 2):
+      raise ValueError("parity must be 0=none, 1=even, or 2=odd")
     await self.request(CMD_UART_INIT, struct.pack("<BIBBB", bus, baud, data_bits, stop_bits, parity))
 
   async def uart_write(self, bus: int, data: bytes) -> None:
     self.require(Capability.UART)
+    if bus < 0 or bus > 0xFF:
+      raise ValueError("bus must be in range 0..255")
+    if len(data) > 255:
+      raise ValueError("UART write is limited to 255 bytes per HMCP request")
     await self.request(CMD_UART_WRITE, struct.pack("<B", bus) + data)
 
   async def uart_read(self, bus: int, length: int) -> bytes:
     self.require(Capability.UART)
+    if bus < 0 or bus > 0xFF:
+      raise ValueError("bus must be in range 0..255")
+    if length < 0 or length > 255:
+      raise ValueError("UART read length must be in range 0..255")
     return await self.request(CMD_UART_READ, struct.pack("<BH", bus, length))
 
   async def raw(self, cmd: int, payload: bytes = b"") -> bytes:
