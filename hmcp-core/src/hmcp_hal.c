@@ -4,11 +4,15 @@
 static hmcp_gpio_hal_t gpio_hal;
 static hmcp_adc_hal_t adc_hal;
 static hmcp_pwm_hal_t pwm_hal;
+static hmcp_timer_hal_t timer_hal;
+static hmcp_interrupt_hal_t interrupt_hal;
 static hmcp_i2c_hal_t i2c_hal;
 static hmcp_spi_hal_t spi_hal;
 static uint8_t gpio_registered;
 static uint8_t adc_registered;
 static uint8_t pwm_registered;
+static uint8_t timer_registered;
+static uint8_t interrupt_registered;
 static uint8_t i2c_registered;
 static uint8_t spi_registered;
 
@@ -45,6 +49,18 @@ void hmcp_hal_register_pwm(const hmcp_pwm_hal_t *pwm) {
   pwm_hal = *pwm; pwm_registered = 1u; hmcp_add_capabilities(HMCP_CAP_PWM);
 }
 void hmcp_hal_unregister_pwm(void) { memset(&pwm_hal, 0, sizeof(pwm_hal)); pwm_registered = 0u; hmcp_remove_capabilities(HMCP_CAP_PWM); }
+
+void hmcp_hal_register_timer(const hmcp_timer_hal_t *timer) {
+  if (!timer || !timer->start || !timer->stop) return;
+  timer_hal = *timer; timer_registered = 1u; hmcp_add_capabilities(HMCP_CAP_TIMER);
+}
+void hmcp_hal_unregister_timer(void) { memset(&timer_hal, 0, sizeof(timer_hal)); timer_registered = 0u; hmcp_remove_capabilities(HMCP_CAP_TIMER); }
+
+void hmcp_hal_register_interrupt(const hmcp_interrupt_hal_t *interrupts) {
+  if (!interrupts || !interrupts->watch || !interrupts->unwatch) return;
+  interrupt_hal = *interrupts; interrupt_registered = 1u; hmcp_add_capabilities(HMCP_CAP_INTERRUPT);
+}
+void hmcp_hal_unregister_interrupt(void) { memset(&interrupt_hal, 0, sizeof(interrupt_hal)); interrupt_registered = 0u; hmcp_remove_capabilities(HMCP_CAP_INTERRUPT); }
 
 void hmcp_hal_register_i2c(const hmcp_i2c_hal_t *i2c) {
   if (!i2c || !i2c->init || !i2c->write || !i2c->read || !i2c->write_read) return;
@@ -107,6 +123,30 @@ hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t
       if (pwm_max == 0u || pwm_value > pwm_max) return HMCP_ERR_INVALID_ARG;
       *out_len = 0u;
       return pwm_hal.write(pin, pwm_value, pwm_max);
+
+    case HMCP_CMD_TIMER_START:
+      if (!timer_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 6u || req->payload[5] > 1u || rd32(req->payload + 1) == 0u) return HMCP_ERR_INVALID_ARG;
+      *out_len = 0u;
+      return timer_hal.start(req->payload[0], rd32(req->payload + 1), req->payload[5]);
+
+    case HMCP_CMD_TIMER_STOP:
+      if (!timer_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 1u) return HMCP_ERR_INVALID_ARG;
+      *out_len = 0u;
+      return timer_hal.stop(req->payload[0]);
+
+    case HMCP_CMD_GPIO_WATCH:
+      if (!interrupt_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 2u || req->payload[1] < 1u || req->payload[1] > 3u) return HMCP_ERR_INVALID_ARG;
+      *out_len = 0u;
+      return interrupt_hal.watch(req->payload[0], req->payload[1]);
+
+    case HMCP_CMD_GPIO_UNWATCH:
+      if (!interrupt_registered) return HMCP_ERR_UNSUPPORTED;
+      if (req->len != 1u) return HMCP_ERR_INVALID_ARG;
+      *out_len = 0u;
+      return interrupt_hal.unwatch(req->payload[0]);
 
     case HMCP_CMD_I2C_INIT:
       if (!i2c_registered) return HMCP_ERR_UNSUPPORTED;
