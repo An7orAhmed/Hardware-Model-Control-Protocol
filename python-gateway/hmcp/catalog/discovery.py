@@ -27,6 +27,13 @@ class I2CDiscovery:
   def __init__(self, client: HMCPClient):
     self.client = client
 
+  async def _responds(self, bus: int, address: int) -> bool:
+    try:
+      await self.client.i2c_write(bus, address, b"")
+      return True
+    except HMCPError:
+      return False
+
   async def scan_addresses(self, bus: int = 0, speed_hz: int = 100000, start: int = 0x08, end: int = 0x77) -> list[int]:
     if bus < 0 or bus > 0xFF:
       raise ValueError("bus must be in range 0..255")
@@ -38,16 +45,27 @@ class I2CDiscovery:
     await self.client.i2c_init(bus, speed_hz)
     found: list[int] = []
     for address in range(start, end + 1):
-      try:
-        await self.client.i2c_write(bus, address, b"")
-      except HMCPError:
-        continue
-      found.append(address)
+      if await self._responds(bus, address):
+        found.append(address)
     return found
 
-  async def identify_address(self, address: int, bus: int = 0, speed_hz: int = 100000) -> dict[str, Any]:
+  async def identify_address(self, address: int, bus: int = 0, speed_hz: int = 100000, known_responding: bool = False) -> dict[str, Any]:
     if address < 0x08 or address > 0x77:
       raise ValueError("address must be a normal 7-bit I2C address in range 0x08..0x77")
+    if speed_hz <= 0:
+      raise ValueError("speed_hz must be positive")
+
+    await self.client.i2c_init(bus, speed_hz)
+    responding = known_responding or await self._responds(bus, address)
+    if not responding:
+      return {
+        "address": address,
+        "address_hex": f"0x{address:02X}",
+        "responding": False,
+        "identified": False,
+        "best_match": None,
+        "candidates": [],
+      }
 
     matches: list[dict[str, Any]] = []
     for cls in classes():
@@ -77,6 +95,7 @@ class I2CDiscovery:
     return {
       "address": address,
       "address_hex": f"0x{address:02X}",
+      "responding": True,
       "identified": bool(matches),
       "best_match": matches[0] if matches else None,
       "candidates": matches,
@@ -84,7 +103,7 @@ class I2CDiscovery:
 
   async def scan_and_identify(self, bus: int = 0, speed_hz: int = 100000, start: int = 0x08, end: int = 0x77) -> dict[str, Any]:
     addresses = await self.scan_addresses(bus, speed_hz, start, end)
-    devices = [await self.identify_address(address, bus, speed_hz) for address in addresses]
+    devices = [await self.identify_address(address, bus, speed_hz, known_responding=True) for address in addresses]
     return {
       "bus": bus,
       "speed_hz": speed_hz,
