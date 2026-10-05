@@ -7,6 +7,7 @@ from dataclasses import asdict, dataclass
 from mcp.server import MCPServer
 from mcp.server.mcpserver import Context
 
+from .catalog_tools import register_catalog_tools
 from .client import HMCPClient
 from .descriptors import BusType
 from .transport import SerialTransport
@@ -244,3 +245,6 @@ async def hmcp_raw_call(cmd: int, payload_hex: str, ctx: Context[GatewayState]) 
     raise ValueError("cmd must be in range 0..65535")
   body = await _client(ctx).raw(cmd, _bytes(payload_hex))
   return {"cmd": cmd, "payload_hex": body.hex().upper(), "length": len(body)}
+
+
+register_catalog_tools(mcp, _client)
