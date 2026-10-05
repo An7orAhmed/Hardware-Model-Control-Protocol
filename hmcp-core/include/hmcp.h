@@ -21,6 +21,33 @@ typedef enum {
 } hmcp_status_t;
 
 typedef enum {
+  HMCP_CAP_GPIO = 1ul << 0,
+  HMCP_CAP_ADC = 1ul << 1,
+  HMCP_CAP_DAC = 1ul << 2,
+  HMCP_CAP_PWM = 1ul << 3,
+  HMCP_CAP_TIMER = 1ul << 4,
+  HMCP_CAP_I2C = 1ul << 5,
+  HMCP_CAP_SPI = 1ul << 6,
+  HMCP_CAP_UART = 1ul << 7,
+  HMCP_CAP_CAN = 1ul << 8,
+  HMCP_CAP_DMA = 1ul << 9,
+  HMCP_CAP_USB = 1ul << 10,
+  HMCP_CAP_STORAGE = 1ul << 11,
+  HMCP_CAP_RTC = 1ul << 12,
+  HMCP_CAP_BLE = 1ul << 13,
+  HMCP_CAP_WIFI = 1ul << 14,
+  HMCP_CAP_ETHERNET = 1ul << 15,
+  HMCP_CAP_INTERRUPT = 1ul << 16,
+  HMCP_CAP_STREAM = 1ul << 17,
+  HMCP_CAP_MEMORY = 1ul << 18,
+  HMCP_CAP_CLOCK = 1ul << 19,
+  HMCP_CAP_POWER = 1ul << 20,
+  HMCP_CAP_DEBUG = 1ul << 21,
+  HMCP_CAP_FW_UPDATE = 1ul << 22,
+  HMCP_CAP_DEVICE_SPECIFIC = 1ul << 23
+} hmcp_cap_t;
+
+typedef enum {
   HMCP_CMD_PING = 0x0001,
   HMCP_CMD_GET_DEVICE = 0x0100,
   HMCP_CMD_GET_CAPS = 0x0101,
