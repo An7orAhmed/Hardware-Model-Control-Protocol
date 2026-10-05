@@ -21,7 +21,8 @@ typedef enum {
   HMCP_ERR_UNSUPPORTED = 0x03,
   HMCP_ERR_INVALID_ARG = 0x04,
   HMCP_ERR_BUSY = 0x05,
-  HMCP_ERR_INTERNAL = 0x06
+  HMCP_ERR_INTERNAL = 0x06,
+  HMCP_ERR_CONFLICT = 0x07
 } hmcp_status_t;
 
 typedef enum {
