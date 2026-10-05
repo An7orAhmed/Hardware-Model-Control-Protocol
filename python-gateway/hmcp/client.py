@@ -20,6 +20,8 @@ CMD_GPIO_WRITE = 0x0202
 CMD_GPIO_READ = 0x0203
 CMD_ADC_READ = 0x0301
 CMD_PWM_WRITE = 0x0501
+CMD_TIMER_START = 0x0601
+CMD_TIMER_STOP = 0x0602
 CMD_I2C_INIT = 0x0701
 CMD_I2C_WRITE = 0x0702
 CMD_I2C_READ = 0x0703
@@ -29,6 +31,10 @@ CMD_SPI_TRANSFER = 0x0802
 CMD_UART_INIT = 0x0901
 CMD_UART_WRITE = 0x0902
 CMD_UART_READ = 0x0903
+CMD_GPIO_WATCH = 0x0B01
+CMD_GPIO_UNWATCH = 0x0B02
+EVENT_TIMER = 0x0B80
+EVENT_GPIO_EDGE = 0x0B81
 
 
 class HMCPError(Exception):
@@ -48,6 +54,17 @@ class DeviceInfo:
     return names(self.caps)
 
 
+@dataclass(slots=True)
+class HMCPEvent:
+  cmd: int
+  name: str
+  payload: bytes
+  timer_id: int | None = None
+  pin: int | None = None
+  value: int | None = None
+  timestamp_ms: int | None = None
+
+
 class HMCPClient:
   def __init__(self, transport: Transport, timeout: float = 2.0):
     self.transport = transport
@@ -56,6 +73,7 @@ class HMCPClient:
     self.lock = asyncio.Lock()
     self.device: DeviceInfo | None = None
     self.descriptor: DescriptorSummary | None = None
+    self.events: asyncio.Queue[HMCPEvent] = asyncio.Queue(maxsize=64)
 
   async def open(self) -> None:
     await self.transport.open()
@@ -67,23 +85,73 @@ class HMCPClient:
     self.seq = (self.seq + 1) & 0xFF
     return self.seq
 
+  def _decode_event(self, packet: Packet) -> HMCPEvent:
+    if packet.cmd == EVENT_TIMER and len(packet.payload) == 5:
+      timer_id = packet.payload[0]
+      timestamp_ms = struct.unpack_from("<I", packet.payload, 1)[0]
+      return HMCPEvent(packet.cmd, "timer", packet.payload, timer_id=timer_id, timestamp_ms=timestamp_ms)
+    if packet.cmd == EVENT_GPIO_EDGE and len(packet.payload) == 6:
+      pin = packet.payload[0]
+      value = packet.payload[1]
+      timestamp_ms = struct.unpack_from("<I", packet.payload, 2)[0]
+      return HMCPEvent(packet.cmd, "gpio_edge", packet.payload, pin=pin, value=value, timestamp_ms=timestamp_ms)
+    return HMCPEvent(packet.cmd, f"event_0x{packet.cmd:04X}", packet.payload)
+
+  def _stash_event(self, packet: Packet) -> None:
+    event = self._decode_event(packet)
+    if self.events.full():
+      try:
+        self.events.get_nowait()
+      except asyncio.QueueEmpty:
+        pass
+    self.events.put_nowait(event)
+
   async def request(self, cmd: int, payload: bytes = b"") -> bytes:
     async with self.lock:
       seq = self.next_seq()
       req = encode(Packet(flags=0x00, seq=seq, cmd=cmd, payload=payload))
       await self.transport.write(req)
-      raw = await asyncio.wait_for(self.transport.read_packet(), self.timeout)
-      res = decode(raw)
-      if res.seq != seq:
-        raise HMCPError(f"sequence mismatch: expected {seq}, got {res.seq}")
-      if res.cmd != cmd:
-        raise HMCPError(f"command mismatch: expected 0x{cmd:04X}, got 0x{res.cmd:04X}")
-      if not res.payload:
-        raise HMCPError("response has no status byte")
-      status = res.payload[0]
-      if status != 0:
-        raise HMCPError(f"HMCP status 0x{status:02X}")
-      return res.payload[1:]
+      loop = asyncio.get_running_loop()
+      deadline = loop.time() + self.timeout
+
+      while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+          raise TimeoutError(f"HMCP command 0x{cmd:04X} timed out")
+        raw = await asyncio.wait_for(self.transport.read_packet(), remaining)
+        res = decode(raw)
+        if res.is_event:
+          self._stash_event(res)
+          continue
+        if res.seq != seq:
+          raise HMCPError(f"sequence mismatch: expected {seq}, got {res.seq}")
+        if res.cmd != cmd:
+          raise HMCPError(f"command mismatch: expected 0x{cmd:04X}, got 0x{res.cmd:04X}")
+        if not res.payload:
+          raise HMCPError("response has no status byte")
+        status = res.payload[0]
+        if status != 0:
+          raise HMCPError(f"HMCP status 0x{status:02X}")
+        return res.payload[1:]
+
+  async def next_event(self, timeout: float | None = None) -> HMCPEvent:
+    try:
+      return self.events.get_nowait()
+    except asyncio.QueueEmpty:
+      pass
+
+    wait = self.timeout if timeout is None else timeout
+    async with self.lock:
+      loop = asyncio.get_running_loop()
+      deadline = loop.time() + wait
+      while True:
+        remaining = deadline - loop.time()
+        if remaining <= 0:
+          raise TimeoutError("no HMCP event received")
+        packet = decode(await asyncio.wait_for(self.transport.read_packet(), remaining))
+        if packet.is_event:
+          return self._decode_event(packet)
+        raise HMCPError(f"unexpected non-event packet 0x{packet.cmd:04X}")
 
   def require(self, cap: Capability) -> None:
     if self.device is None:
@@ -159,6 +227,18 @@ class HMCPClient:
       raise HMCPError("invalid GPIO_READ response")
     return body[0]
 
+  async def gpio_watch(self, pin: int, edge: int = 3) -> None:
+    self.require(Capability.INTERRUPT)
+    if pin < 0 or pin > 0xFF or edge not in (1, 2, 3):
+      raise ValueError("pin must fit u8 and edge must be 1=rising, 2=falling, or 3=change")
+    await self.request(CMD_GPIO_WATCH, struct.pack("<BB", pin, edge))
+
+  async def gpio_unwatch(self, pin: int) -> None:
+    self.require(Capability.INTERRUPT)
+    if pin < 0 or pin > 0xFF:
+      raise ValueError("pin must fit u8")
+    await self.request(CMD_GPIO_UNWATCH, struct.pack("<B", pin))
+
   async def adc_read(self, channel: int) -> int:
     self.require(Capability.ADC)
     if channel < 0 or channel > 0xFF:
@@ -173,6 +253,18 @@ class HMCPClient:
     if pin < 0 or pin > 0xFF or max_value <= 0 or max_value > 0xFFFF or value < 0 or value > max_value:
       raise ValueError("invalid PWM pin/value/max_value")
     await self.request(CMD_PWM_WRITE, struct.pack("<BHH", pin, value, max_value))
+
+  async def timer_start(self, timer_id: int, period_ms: int, periodic: bool = False) -> None:
+    self.require(Capability.TIMER)
+    if timer_id < 0 or timer_id > 0xFF or period_ms <= 0 or period_ms > 0xFFFFFFFF:
+      raise ValueError("invalid timer_id or period_ms")
+    await self.request(CMD_TIMER_START, struct.pack("<BIB", timer_id, period_ms, int(periodic)))
+
+  async def timer_stop(self, timer_id: int) -> None:
+    self.require(Capability.TIMER)
+    if timer_id < 0 or timer_id > 0xFF:
+      raise ValueError("timer_id must fit u8")
+    await self.request(CMD_TIMER_STOP, struct.pack("<B", timer_id))
 
   async def i2c_init(self, bus: int, speed_hz: int) -> None:
     self.require(Capability.I2C)
