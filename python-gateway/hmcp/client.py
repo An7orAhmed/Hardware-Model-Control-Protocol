@@ -18,6 +18,8 @@ CMD_GET_BUS_INFO = 0x0104
 CMD_GPIO_CONFIG = 0x0201
 CMD_GPIO_WRITE = 0x0202
 CMD_GPIO_READ = 0x0203
+CMD_ADC_READ = 0x0301
+CMD_PWM_WRITE = 0x0501
 CMD_I2C_INIT = 0x0701
 CMD_I2C_WRITE = 0x0702
 CMD_I2C_READ = 0x0703
@@ -156,6 +158,21 @@ class HMCPClient:
     if len(body) != 1:
       raise HMCPError("invalid GPIO_READ response")
     return body[0]
+
+  async def adc_read(self, channel: int) -> int:
+    self.require(Capability.ADC)
+    if channel < 0 or channel > 0xFF:
+      raise ValueError("channel must be in range 0..255")
+    body = await self.request(CMD_ADC_READ, struct.pack("<B", channel))
+    if len(body) != 2:
+      raise HMCPError("invalid ADC_READ response")
+    return struct.unpack("<H", body)[0]
+
+  async def pwm_write(self, pin: int, value: int, max_value: int = 255) -> None:
+    self.require(Capability.PWM)
+    if pin < 0 or pin > 0xFF or max_value <= 0 or max_value > 0xFFFF or value < 0 or value > max_value:
+      raise ValueError("invalid PWM pin/value/max_value")
+    await self.request(CMD_PWM_WRITE, struct.pack("<BHH", pin, value, max_value))
 
   async def i2c_init(self, bus: int, speed_hz: int) -> None:
     self.require(Capability.I2C)
