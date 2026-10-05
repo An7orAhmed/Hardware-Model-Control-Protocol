@@ -64,6 +64,7 @@ MCU + hmcp-core
         |
         +-- descriptor layer
         +-- HAL execution layer
+        +-- transport resource conflict checks
         +-- fixed event queue
         +-- GPIO / ADC / PWM / timers / interrupts
         +-- I2C / SPI / UART / ...
@@ -74,7 +75,9 @@ MCU + hmcp-core
 | Type | Device | Descriptor file | Status |
 | --- | --- | --- | --- |
 | Chip | ATmega328P | `hmcp-core/src/descriptors/chips/atmega328p.c` | Initial descriptor |
+| Chip | ATmega2560 | `hmcp-core/src/descriptors/chips/atmega2560.c` | Initial descriptor |
 | Board | Arduino Uno | `hmcp-core/src/descriptors/boards/arduino_uno.c` | Descriptor + PlatformIO reference target |
+| Board | Arduino Mega 2560 | `hmcp-core/src/descriptors/boards/arduino_mega2560.c` | Descriptor + multi-UART reference target |
 
 ### Arduino Uno descriptor summary
 
@@ -87,27 +90,64 @@ MCU + hmcp-core
 | SPI buses | 1 |
 | UART buses | 1 |
 
+### Arduino Mega 2560 descriptor summary
+
+| Resource | Described |
+| --- | ---: |
+| Exposed pins | 70 |
+| ADC channels | 16 |
+| PWM channels | 15 |
+| I2C buses | 1 |
+| SPI buses | 1 |
+| UART buses | 4 |
+
 Physical descriptors and executable capabilities are intentionally separate. A descriptor may report a silicon/board feature even when the current firmware has not registered a HAL for it.
 
 ## Peripheral support
 
-| Peripheral | Command space | Descriptor support | Gateway API | Arduino Uno execution |
+| Peripheral | Command space | Descriptor support | Gateway API | Reference execution |
 | --- | --- | --- | --- | --- |
-| GPIO | `0x0200..0x02FF` | Pin capability flags | Typed tools | ✅ |
-| ADC | `0x0300..0x03FF` | ADC channel mapping | `adc_read` | ✅ 6 channels, 10-bit |
+| GPIO | `0x0200..0x02FF` | Pin capability flags | Typed tools | ✅ Uno |
+| ADC | `0x0300..0x03FF` | ADC channel mapping | `adc_read` | ✅ Uno, 6 channels / 10-bit |
 | DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | ❌ |
-| PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ normalized to 8-bit Arduino PWM |
-| Timer | `0x0600..0x06FF` | Generic HAL | `timer_start`, `timer_stop` | ✅ 4 software timers |
-| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools + safe scanner | ✅ up to 400 kHz |
-| SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ up to 8 MHz |
-| UART | `0x0900..0x09FF` | Bus routing + max baud | Typed tools | Descriptor only; UART0 is HMCP transport |
+| PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ Uno |
+| Timer | `0x0600..0x06FF` | Generic HAL | `timer_start`, `timer_stop` | ✅ Uno, 4 software timers |
+| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools + safe scanner | ✅ Uno up to 400 kHz |
+| SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ Uno up to 8 MHz |
+| UART | `0x0900..0x09FF` | Bus routing + max baud | `uart_init`, `uart_write`, `uart_read` | ✅ Mega UART1-UART3; UART0 reserved for HMCP |
 | CAN | `0x0A00..0x0AFF` | Bus descriptor type defined | Capability discovery | Planned |
-| Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | `gpio_watch`, `gpio_unwatch`, `hmcp_next_event` | ✅ D2/D3 external interrupts |
+| Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | `gpio_watch`, `gpio_unwatch`, `hmcp_next_event` | ✅ Uno D2/D3 |
 | DMA | `0x0C00..0x0CFF` | Capability bit defined | Capability discovery | Planned |
 | Memory | `0x0D00..0x0DFF` | Capability bit defined | Raw call available | Planned / privileged |
 | Clock | `0x0E00..0x0EFF` | Capability bit defined | Capability discovery | Planned |
 | Power | `0x0F00..0x0FFF` | Capability bit defined | Capability discovery | Planned |
 | Device-specific | `0x1000..0x1FFF` | Extensible | Raw call available | Platform-defined |
+
+## Transport resource conflicts
+
+HMCP may itself run over UART, USB, I2C, SPI, CAN, BLE, Wi-Fi, Ethernet, or another transport. The core does not assume that the underlying peripheral must always be exclusive.
+
+If a transport implementation cannot safely share its hardware resource, it claims that resource explicitly:
+
+```c
+hmcp_hal_claim_resource(
+  HMCP_RESOURCE_UART,
+  0,
+  HMCP_RESOURCE_CLAIM_EXCLUSIVE
+);
+```
+
+If a transport can safely coexist with normal HAL access, it does not make an exclusive claim.
+
+Current common resource classes include GPIO, ADC, PWM, TIMER, I2C, SPI, UART, CAN, USB, BLE, Wi-Fi, Ethernet, and custom resources. The claim table is fixed-size and heap-free.
+
+When an agent tries to access an exclusively claimed resource, the core returns:
+
+```text
+HMCP_ERR_CONFLICT = 0x07
+```
+
+This applies consistently across implemented HAL paths. For example, HMCP over an exclusive SPI controller can claim `HMCP_RESOURCE_SPI,0`; generic `SPI_INIT` or `SPI_TRANSFER` commands to bus 0 then fail with `HMCP_ERR_CONFLICT`.
 
 ## HMCP capability bitmap
 
@@ -189,51 +229,47 @@ gateway_i2c_scan(...)
 gateway_i2c_identify(...)
 ```
 
-Safe discovery performs empty address transactions and only uses read-only identity probes when a catalog driver has one. MPU6050 identification uses its `WHO_AM_I` register and can return high confidence; address-only matches such as SSD1306 and AT24Cxx remain explicitly low confidence.
-
-Example:
-
-```text
-gateway_i2c_scan(
-  bus=0,
-  speed_hz=100000,
-  start_address=8,
-  end_address=119
-)
-```
-
-A result may look like:
-
-```text
-0x3C -> SSD1306 candidate (low confidence)
-0x50 -> AT24Cxx candidate (low confidence)
-0x68 -> MPU6050 (high confidence, WHO_AM_I matched)
-```
-
 See `docs/gateway-catalog.md` for driver conventions, safety rules and examples.
 
-## Example: Arduino Uno over serial
-
-Build and flash:
+## Arduino Uno serial reference
 
 ```bash
 cd test/arduino-uno
 pio run -t upload
+python3 smoke.py /dev/tty.usbmodemXXXX
 ```
 
-Run the hardware smoke test:
+UART0 is claimed exclusively because it carries HMCP. The Uno has no spare hardware UART, so the UART HAL is not registered there.
+
+## Arduino Mega 2560 multi-UART reference
+
+```bash
+cd test/arduino-mega2560
+pio run -t upload
+```
+
+UART allocation:
+
+```text
+UART0 / Serial  -> HMCP transport, exclusive
+UART1 / Serial1 -> available
+UART2 / Serial2 -> available
+UART3 / Serial3 -> available
+```
+
+For the UART1 loopback smoke test, connect Mega TX1 pin 18 to RX1 pin 19 and run:
 
 ```bash
 python3 -m pip install pyserial
 python3 smoke.py /dev/tty.usbmodemXXXX
 ```
 
-The smoke test verifies GPIO, ADC, PWM, timer capability/event delivery, and GPIO interrupt subscribe/unsubscribe.
+The test confirms that UART0 returns `HMCP_ERR_CONFLICT` while UART1 can initialize, transmit, and receive through HMCP.
 
-Install and run the MCP gateway:
+## MCP gateway
 
 ```bash
-cd ../../python-gateway
+cd python-gateway
 python3 -m pip install -e .
 
 hmcp-gateway \
@@ -259,24 +295,6 @@ MCP endpoint:
 http://127.0.0.1:8000/mcp
 ```
 
-Example agent workflow:
-
-```text
-1. hmcp_get_device()
-2. hmcp_get_capabilities()
-3. hmcp_get_descriptor()
-4. hmcp_list_pins()
-5. gateway_i2c_scan(bus=0, speed_hz=100000, start_address=8, end_address=119)
-6. adc_read(channel=0)
-7. pwm_write(pin=9, value=128, max_value=255)
-8. timer_start(timer_id=0, period_ms=1000, periodic=true)
-9. hmcp_next_event(timeout_ms=2000)
-10. gpio_watch(pin=2, edge=3)
-11. hmcp_next_event(timeout_ms=5000)
-```
-
-The agent can discover valid hardware resources, identify common attached I2C devices, configure reactive behavior, and consume events without embedding device-specific firmware on the MCU.
-
 ## Current status
 
 Implemented foundations include:
@@ -286,9 +304,12 @@ Implemented foundations include:
 - chip and board descriptors
 - pin and bus discovery
 - dynamic executable capability advertisement
-- HAL execution for GPIO, ADC, PWM, timers, interrupts, I2C, and SPI
+- HAL execution for GPIO, ADC, PWM, timers, interrupts, I2C, SPI, and UART
+- generic heap-free exclusive resource claims for transport conflict protection
+- `HMCP_ERR_CONFLICT` for protected resources
 - fixed MCU asynchronous event queue
 - Arduino Uno reference HAL implementation
+- Arduino Mega 2560 multi-UART reference implementation
 - serial HMCP transport
 - Python HMCP client with event-aware response handling
 - MCP gateway with stdio and Streamable HTTP
@@ -298,7 +319,7 @@ Implemented foundations include:
 - predefined MPU6050, SSD1306, PCF8574 and AT24Cxx sequences
 - raw HMCP calls for development and extensions
 
-Next areas include continuous streaming, more catalog drivers, spare-UART targets, CAN, resource ownership/conflict management, and batch/local automation execution.
+Next areas include continuous streaming, more catalog drivers, CAN, richer resource ownership, and batch/local automation execution.
 
 See `docs/` for wire-level, HAL, event, and gateway catalog details.
 
