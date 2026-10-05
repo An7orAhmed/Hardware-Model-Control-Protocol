@@ -7,6 +7,28 @@
 extern "C" {
 #endif
 
+#ifndef HMCP_MAX_RESOURCE_CLAIMS
+#define HMCP_MAX_RESOURCE_CLAIMS 8u
+#endif
+
+typedef enum {
+  HMCP_RESOURCE_GPIO = 1,
+  HMCP_RESOURCE_ADC = 2,
+  HMCP_RESOURCE_PWM = 3,
+  HMCP_RESOURCE_TIMER = 4,
+  HMCP_RESOURCE_I2C = 5,
+  HMCP_RESOURCE_SPI = 6,
+  HMCP_RESOURCE_UART = 7,
+  HMCP_RESOURCE_CAN = 8,
+  HMCP_RESOURCE_USB = 9,
+  HMCP_RESOURCE_BLE = 10,
+  HMCP_RESOURCE_WIFI = 11,
+  HMCP_RESOURCE_ETHERNET = 12,
+  HMCP_RESOURCE_CUSTOM = 0x80
+} hmcp_resource_type_t;
+
+#define HMCP_RESOURCE_CLAIM_EXCLUSIVE 0x01u
+
 typedef hmcp_status_t (*hmcp_gpio_config_fn)(uint16_t pin, uint8_t mode, uint8_t pull);
 typedef hmcp_status_t (*hmcp_gpio_write_fn)(uint16_t pin, uint8_t value);
 typedef hmcp_status_t (*hmcp_gpio_read_fn)(uint16_t pin, uint8_t *value);
@@ -58,11 +80,11 @@ void hmcp_hal_unregister_spi(void);
 void hmcp_hal_register_uart(const hmcp_uart_hal_t *uart);
 void hmcp_hal_unregister_uart(void);
 
-/* Reserve a UART bus for the HMCP transport or another exclusive subsystem.
- * Reserved buses return HMCP_ERR_CONFLICT for UART_INIT/WRITE/READ. */
-hmcp_status_t hmcp_hal_reserve_uart(uint8_t bus);
-void hmcp_hal_release_uart(uint8_t bus);
-uint8_t hmcp_hal_uart_is_reserved(uint8_t bus);
+/* Generic resource claims are used by HMCP transports and other exclusive
+ * subsystems. Claim only resources which cannot safely be shared. */
+hmcp_status_t hmcp_hal_claim_resource(uint8_t type, uint8_t instance, uint8_t flags);
+void hmcp_hal_release_resource(uint8_t type, uint8_t instance);
+uint8_t hmcp_hal_resource_conflicts(uint8_t type, uint8_t instance);
 
 hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
 
