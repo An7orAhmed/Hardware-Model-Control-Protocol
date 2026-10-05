@@ -3,6 +3,7 @@ from __future__ import annotations
 import inspect
 from typing import Any
 
+from .discovery import I2CDiscovery
 from .registry import create, list_devices
 
 
@@ -40,6 +41,7 @@ class DeviceManager:
   def __init__(self, client):
     self.client = client
     self._instances: dict[tuple[str, str], Any] = {}
+    self.discovery = I2CDiscovery(client)
 
   def catalog(self) -> list[dict[str, Any]]:
     rows = list_devices()
@@ -63,3 +65,9 @@ class DeviceManager:
     if inspect.isawaitable(result):
       result = await result
     return _encode_result(result)
+
+  async def i2c_scan(self, bus: int = 0, speed_hz: int = 100000, start: int = 0x08, end: int = 0x77) -> dict[str, Any]:
+    return await self.discovery.scan_and_identify(bus, speed_hz, start, end)
+
+  async def i2c_identify(self, address: int, bus: int = 0, speed_hz: int = 100000) -> dict[str, Any]:
+    return await self.discovery.identify_address(address, bus, speed_hz)
