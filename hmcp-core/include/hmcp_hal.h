@@ -17,8 +17,32 @@ typedef struct {
   hmcp_gpio_read_fn read;
 } hmcp_gpio_hal_t;
 
+typedef hmcp_status_t (*hmcp_i2c_init_fn)(uint8_t bus, uint32_t speed_hz);
+typedef hmcp_status_t (*hmcp_i2c_write_fn)(uint8_t bus, uint16_t address, const uint8_t *data, uint16_t len);
+typedef hmcp_status_t (*hmcp_i2c_read_fn)(uint8_t bus, uint16_t address, uint8_t *data, uint16_t len, uint16_t *read_len);
+typedef hmcp_status_t (*hmcp_i2c_write_read_fn)(uint8_t bus, uint16_t address, const uint8_t *write_data, uint16_t write_len, uint8_t *read_data, uint16_t read_len, uint16_t *actual_read_len);
+
+typedef struct {
+  hmcp_i2c_init_fn init;
+  hmcp_i2c_write_fn write;
+  hmcp_i2c_read_fn read;
+  hmcp_i2c_write_read_fn write_read;
+} hmcp_i2c_hal_t;
+
+typedef hmcp_status_t (*hmcp_spi_init_fn)(uint8_t bus, uint32_t speed_hz, uint8_t mode, uint8_t bit_order);
+typedef hmcp_status_t (*hmcp_spi_transfer_fn)(uint8_t bus, const uint8_t *tx, uint8_t *rx, uint16_t len);
+
+typedef struct {
+  hmcp_spi_init_fn init;
+  hmcp_spi_transfer_fn transfer;
+} hmcp_spi_hal_t;
+
 void hmcp_hal_register_gpio(const hmcp_gpio_hal_t *gpio);
 void hmcp_hal_unregister_gpio(void);
+void hmcp_hal_register_i2c(const hmcp_i2c_hal_t *i2c);
+void hmcp_hal_unregister_i2c(void);
+void hmcp_hal_register_spi(const hmcp_spi_hal_t *spi);
+void hmcp_hal_unregister_spi(void);
 hmcp_status_t hmcp_hal_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
 
 #ifdef __cplusplus
