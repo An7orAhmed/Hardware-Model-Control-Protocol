@@ -1,0 +1,34 @@
+from __future__ import annotations
+
+import json
+
+from .catalog.manager import DeviceManager
+
+
+def register_catalog_tools(mcp, get_client):
+  managers = {}
+
+  def manager(ctx):
+    client = get_client(ctx)
+    key = id(client)
+    if key not in managers:
+      managers[key] = DeviceManager(client)
+    return managers[key]
+
+  @mcp.tool()
+  async def gateway_catalog_list(ctx) -> list[dict]:
+    """List gateway-side predefined sensors, displays, chips, expanders and their supported high-level operations."""
+    return manager(ctx).catalog()
+
+  @mcp.tool()
+  async def gateway_device_call(device: str, operation: str, config_json: str, args_json: str, ctx) -> dict:
+    """Run a predefined gateway device sequence. config_json selects bus/address/options; args_json supplies operation arguments. Hex byte arguments use a *_hex field name."""
+    try:
+      config = json.loads(config_json) if config_json.strip() else {}
+      args = json.loads(args_json) if args_json.strip() else {}
+    except json.JSONDecodeError as e:
+      raise ValueError("config_json and args_json must contain JSON objects") from e
+    if not isinstance(config, dict) or not isinstance(args, dict):
+      raise ValueError("config_json and args_json must decode to JSON objects")
+    result = await manager(ctx).call(device, operation, config, args)
+    return {"device": device, "operation": operation, "result": result}
