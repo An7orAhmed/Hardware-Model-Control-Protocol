@@ -34,3 +34,13 @@ def register_catalog_tools(mcp, get_client):
       raise ValueError("config_json and args_json must decode to JSON objects")
     result = await manager(ctx).call(device, operation, config, args)
     return {"device": device, "operation": operation, "result": result}
+
+  @mcp.tool()
+  async def gateway_i2c_scan(bus: int, speed_hz: int, start_address: int, end_address: int, ctx: Context) -> dict:
+    """Safely scan an I2C bus and rank catalog matches. The scan performs address ACK probes plus non-destructive read-only identity checks when a driver provides one."""
+    return await manager(ctx).i2c_scan(bus, speed_hz, start_address, end_address)
+
+  @mcp.tool()
+  async def gateway_i2c_identify(address: int, bus: int, speed_hz: int, ctx: Context) -> dict:
+    """Run safe catalog identification probes for one known responding I2C address."""
+    return await manager(ctx).i2c_identify(address, bus, speed_hz)
