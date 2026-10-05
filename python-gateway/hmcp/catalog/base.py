@@ -14,6 +14,15 @@ class DeviceMetadata:
   interfaces: tuple[str, ...]
   description: str
   default_address: int | None = None
+  candidate_addresses: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class ProbeResult:
+  matched: bool
+  confidence: float
+  evidence: str
+  details: dict[str, Any] | None = None
 
 
 class GatewayDevice(Protocol):
@@ -50,3 +59,10 @@ class I2CDevice:
   async def write_read(self, write_data: bytes, read_length: int) -> bytes:
     await self.ensure_bus()
     return await self.client.i2c_write_read(self.bus, self.address, write_data, read_length)
+
+  @classmethod
+  async def safe_probe(cls, client: HMCPClient, bus: int, address: int, speed_hz: int = 100000) -> ProbeResult:
+    candidates = cls.metadata.candidate_addresses or ((cls.metadata.default_address,) if cls.metadata.default_address is not None else ())
+    if address not in candidates:
+      return ProbeResult(False, 0.0, "address is outside this device family's common I2C range")
+    return ProbeResult(True, 0.35, "I2C address matches this device family's common address range; no unique read-only identity register is available")
