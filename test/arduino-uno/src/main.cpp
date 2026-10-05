@@ -230,6 +230,10 @@ void setup() {
   hmcp_set_device(&d);
   hmcp_set_handler(board_handler);
 
+  /* UART0 is the active HMCP transport and cannot be used concurrently for
+   * generic UART commands on this target. */
+  hmcp_hal_claim_resource(HMCP_RESOURCE_UART, 0u, HMCP_RESOURCE_CLAIM_EXCLUSIVE);
+
   hmcp_gpio_hal_t gpio = { uno_gpio_config, uno_gpio_write, uno_gpio_read };
   hmcp_hal_register_gpio(&gpio);
   hmcp_adc_hal_t adc = { uno_adc_read };
