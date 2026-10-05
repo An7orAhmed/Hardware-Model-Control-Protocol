@@ -1,0 +1,66 @@
+#ifndef HMCP_H
+#define HMCP_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+#define HMCP_MAGIC 0xA5u
+#define HMCP_VERSION 0x01u
+#define HMCP_HEADER_SIZE 8u
+#define HMCP_CRC_SIZE 2u
+#define HMCP_MAX_PAYLOAD 256u
+
+typedef enum {
+  HMCP_OK = 0x00,
+  HMCP_ERR_BAD_PACKET = 0x01,
+  HMCP_ERR_BAD_CRC = 0x02,
+  HMCP_ERR_UNSUPPORTED = 0x03,
+  HMCP_ERR_INVALID_ARG = 0x04,
+  HMCP_ERR_BUSY = 0x05,
+  HMCP_ERR_INTERNAL = 0x06
+} hmcp_status_t;
+
+typedef enum {
+  HMCP_CMD_PING = 0x0001,
+  HMCP_CMD_GET_DEVICE = 0x0100,
+  HMCP_CMD_GET_CAPS = 0x0101,
+  HMCP_CMD_GPIO_CONFIG = 0x0201,
+  HMCP_CMD_GPIO_WRITE = 0x0202,
+  HMCP_CMD_GPIO_READ = 0x0203,
+  HMCP_CMD_I2C_INIT = 0x0701,
+  HMCP_CMD_I2C_WRITE = 0x0702,
+  HMCP_CMD_I2C_READ = 0x0703,
+  HMCP_CMD_I2C_WRITE_READ = 0x0704,
+  HMCP_CMD_SPI_INIT = 0x0801,
+  HMCP_CMD_SPI_TRANSFER = 0x0802,
+  HMCP_CMD_UART_INIT = 0x0901,
+  HMCP_CMD_UART_WRITE = 0x0902,
+  HMCP_CMD_UART_READ = 0x0903
+} hmcp_cmd_t;
+
+typedef struct {
+  uint8_t version;
+  uint8_t flags;
+  uint8_t seq;
+  uint16_t cmd;
+  uint16_t len;
+  const uint8_t *payload;
+} hmcp_packet_t;
+
+typedef struct {
+  uint16_t vendor;
+  uint16_t family;
+  uint16_t device;
+  uint16_t fw_version;
+  uint32_t caps;
+} hmcp_device_t;
+
+typedef hmcp_status_t (*hmcp_handler_t)(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
+
+uint16_t hmcp_crc16(const uint8_t *data, size_t len);
+hmcp_status_t hmcp_parse(const uint8_t *data, size_t len, hmcp_packet_t *pkt);
+size_t hmcp_encode(uint8_t flags, uint8_t seq, uint16_t cmd, const uint8_t *payload, uint16_t len, uint8_t *out, size_t out_cap);
+hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
+void hmcp_set_device(const hmcp_device_t *dev);
+
+#endif
