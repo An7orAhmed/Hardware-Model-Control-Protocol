@@ -71,6 +71,12 @@ typedef enum {
 } hmcp_bus_type_t;
 
 typedef enum {
+  HMCP_UART_PARITY_NONE = 0,
+  HMCP_UART_PARITY_EVEN = 1,
+  HMCP_UART_PARITY_ODD = 2
+} hmcp_uart_parity_t;
+
+typedef enum {
   HMCP_CMD_PING = 0x0001,
   HMCP_CMD_GET_DEVICE = 0x0100,
   HMCP_CMD_GET_CAPS = 0x0101,
