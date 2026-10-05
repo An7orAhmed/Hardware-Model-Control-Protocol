@@ -25,6 +25,15 @@ hmcp-core/
       chips/
       boards/
 python-gateway/
+  hmcp/
+    catalog/
+      sensors/
+      displays/
+      expanders/
+      chips/
+      devices/
+      actuators/
+      storage/
 docs/
 test/
 LICENSE
@@ -41,6 +50,10 @@ AI Agent / Application
         | Standard MCP
         v
 Python HMCP Gateway
+        |
+        +-- gateway device catalog
+        +-- safe device discovery
+        +-- known register/command sequences
         |
         | HMCP binary frames
         v
@@ -85,7 +98,7 @@ Physical descriptors and executable capabilities are intentionally separate. A d
 | DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | ❌ |
 | PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ normalized to 8-bit Arduino PWM |
 | Timer | `0x0600..0x06FF` | Generic HAL | `timer_start`, `timer_stop` | ✅ 4 software timers |
-| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools | ✅ up to 400 kHz |
+| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools + safe scanner | ✅ up to 400 kHz |
 | SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ up to 8 MHz |
 | UART | `0x0900..0x09FF` | Bus routing + max baud | Typed tools | Descriptor only; UART0 is HMCP transport |
 | CAN | `0x0A00..0x0AFF` | Bus descriptor type defined | Capability discovery | Planned |
@@ -154,6 +167,51 @@ Current reactive commands/events:
 
 `hmcp-core` contains a fixed, heap-free event queue. ISRs enqueue compact events; firmware sends them later from normal execution context. See `docs/events.md`.
 
+## Gateway device catalog
+
+Device-specific knowledge lives in the Python gateway instead of MCU flash. The MCU only needs generic HMCP operations such as I2C, SPI and GPIO, while gateway drivers provide known register sequences and high-level operations.
+
+Current built-ins:
+
+| Device | Category | Common I2C addresses | Examples |
+| --- | --- | --- | --- |
+| MPU6050 | Sensor | `0x68`, `0x69` | initialize, identify, read motion |
+| SSD1306 | Display | `0x3C`, `0x3D` | initialize, clear, framebuffer, contrast |
+| PCF8574 | Expander | `0x20..0x27`, `0x38..0x3F` | port/pin read/write |
+| AT24Cxx | EEPROM chip | `0x50..0x57` | paged writes, chunked reads |
+
+Useful MCP tools:
+
+```text
+gateway_catalog_list()
+gateway_device_call(...)
+gateway_i2c_scan(...)
+gateway_i2c_identify(...)
+```
+
+Safe discovery performs empty address transactions and only uses read-only identity probes when a catalog driver has one. MPU6050 identification uses its `WHO_AM_I` register and can return high confidence; address-only matches such as SSD1306 and AT24Cxx remain explicitly low confidence.
+
+Example:
+
+```text
+gateway_i2c_scan(
+  bus=0,
+  speed_hz=100000,
+  start_address=8,
+  end_address=119
+)
+```
+
+A result may look like:
+
+```text
+0x3C -> SSD1306 candidate (low confidence)
+0x50 -> AT24Cxx candidate (low confidence)
+0x68 -> MPU6050 (high confidence, WHO_AM_I matched)
+```
+
+See `docs/gateway-catalog.md` for driver conventions, safety rules and examples.
+
 ## Example: Arduino Uno over serial
 
 Build and flash:
@@ -208,21 +266,16 @@ Example agent workflow:
 2. hmcp_get_capabilities()
 3. hmcp_get_descriptor()
 4. hmcp_list_pins()
-5. adc_read(channel=0)
-6. pwm_write(pin=9, value=128, max_value=255)
-7. timer_start(timer_id=0, period_ms=1000, periodic=true)
-8. hmcp_next_event(timeout_ms=2000)
-9. gpio_watch(pin=2, edge=3)
-10. hmcp_next_event(timeout_ms=5000)
+5. gateway_i2c_scan(bus=0, speed_hz=100000, start_address=8, end_address=119)
+6. adc_read(channel=0)
+7. pwm_write(pin=9, value=128, max_value=255)
+8. timer_start(timer_id=0, period_ms=1000, periodic=true)
+9. hmcp_next_event(timeout_ms=2000)
+10. gpio_watch(pin=2, edge=3)
+11. hmcp_next_event(timeout_ms=5000)
 ```
 
-Example natural-language task:
-
-```text
-Inspect the board, monitor D2 for changes, and tell me when its logic level changes. Also emit a heartbeat every second.
-```
-
-The agent can discover valid hardware resources, configure reactive behavior, and consume events without continuously polling GPIO state.
+The agent can discover valid hardware resources, identify common attached I2C devices, configure reactive behavior, and consume events without embedding device-specific firmware on the MCU.
 
 ## Current status
 
@@ -240,11 +293,14 @@ Implemented foundations include:
 - Python HMCP client with event-aware response handling
 - MCP gateway with stdio and Streamable HTTP
 - typed gateway tools for GPIO, ADC, PWM, timers, events, I2C, SPI, and UART
+- gateway-side categorized device catalog
+- safe I2C address scanning and confidence-ranked catalog identification
+- predefined MPU6050, SSD1306, PCF8574 and AT24Cxx sequences
 - raw HMCP calls for development and extensions
 
-Next areas include continuous streaming, spare-UART targets, CAN, resource ownership/conflict management, and batch/local automation execution.
+Next areas include continuous streaming, more catalog drivers, spare-UART targets, CAN, resource ownership/conflict management, and batch/local automation execution.
 
-See `docs/` for wire-level, HAL, and event details.
+See `docs/` for wire-level, HAL, event, and gateway catalog details.
 
 ## License
 
