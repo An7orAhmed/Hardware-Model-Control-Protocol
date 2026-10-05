@@ -1,0 +1,12 @@
+{
+  "name": "HMCP",
+  "version": "0.1.0",
+  "description": "Hardware Model Control Protocol firmware core",
+  "keywords": ["hmcp", "mcu", "hardware", "protocol"],
+  "frameworks": "*",
+  "platforms": "*",
+  "build": {
+    "includeDir": "include",
+    "srcDir": "src"
+  }
+}
