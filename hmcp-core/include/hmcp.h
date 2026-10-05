@@ -113,5 +113,8 @@ size_t hmcp_encode(uint8_t flags, uint8_t seq, uint16_t cmd, const uint8_t *payl
 hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
 void hmcp_set_device(const hmcp_device_t *dev);
 void hmcp_set_handler(hmcp_handler_t handler);
+void hmcp_add_capabilities(uint32_t caps);
+void hmcp_remove_capabilities(uint32_t caps);
+uint32_t hmcp_get_capabilities(void);
 
 #endif
