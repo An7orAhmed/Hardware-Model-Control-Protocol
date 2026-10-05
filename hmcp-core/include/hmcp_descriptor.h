@@ -40,6 +40,8 @@ typedef struct {
 hmcp_status_t hmcp_descriptor_handle(const hmcp_descriptor_t *desc, const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len);
 
 extern const hmcp_descriptor_t hmcp_chip_atmega328p;
+extern const hmcp_descriptor_t hmcp_chip_atmega2560;
 extern const hmcp_descriptor_t hmcp_board_arduino_uno;
+extern const hmcp_descriptor_t hmcp_board_arduino_mega2560;
 
 #endif
