@@ -18,6 +18,14 @@ typedef struct { hmcp_adc_read_fn read; } hmcp_adc_hal_t;
 typedef hmcp_status_t (*hmcp_pwm_write_fn)(uint16_t pin, uint16_t value, uint16_t max_value);
 typedef struct { hmcp_pwm_write_fn write; } hmcp_pwm_hal_t;
 
+typedef hmcp_status_t (*hmcp_timer_start_fn)(uint8_t timer_id, uint32_t period_ms, uint8_t periodic);
+typedef hmcp_status_t (*hmcp_timer_stop_fn)(uint8_t timer_id);
+typedef struct { hmcp_timer_start_fn start; hmcp_timer_stop_fn stop; } hmcp_timer_hal_t;
+
+typedef hmcp_status_t (*hmcp_gpio_watch_fn)(uint16_t pin, uint8_t edge);
+typedef hmcp_status_t (*hmcp_gpio_unwatch_fn)(uint16_t pin);
+typedef struct { hmcp_gpio_watch_fn watch; hmcp_gpio_unwatch_fn unwatch; } hmcp_interrupt_hal_t;
+
 typedef hmcp_status_t (*hmcp_i2c_init_fn)(uint8_t bus, uint32_t speed_hz);
 typedef hmcp_status_t (*hmcp_i2c_write_fn)(uint8_t bus, uint16_t address, const uint8_t *data, uint16_t len);
 typedef hmcp_status_t (*hmcp_i2c_read_fn)(uint8_t bus, uint16_t address, uint8_t *data, uint16_t len, uint16_t *read_len);
@@ -34,6 +42,10 @@ void hmcp_hal_register_adc(const hmcp_adc_hal_t *adc);
 void hmcp_hal_unregister_adc(void);
 void hmcp_hal_register_pwm(const hmcp_pwm_hal_t *pwm);
 void hmcp_hal_unregister_pwm(void);
+void hmcp_hal_register_timer(const hmcp_timer_hal_t *timer);
+void hmcp_hal_unregister_timer(void);
+void hmcp_hal_register_interrupt(const hmcp_interrupt_hal_t *interrupts);
+void hmcp_hal_unregister_interrupt(void);
 void hmcp_hal_register_i2c(const hmcp_i2c_hal_t *i2c);
 void hmcp_hal_unregister_i2c(void);
 void hmcp_hal_register_spi(const hmcp_spi_hal_t *spi);
