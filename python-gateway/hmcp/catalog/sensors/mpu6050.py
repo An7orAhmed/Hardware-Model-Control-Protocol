@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import struct
 
-from ..base import DeviceMetadata, I2CDevice
+from ..base import DeviceMetadata, I2CDevice, ProbeResult
 from ..registry import register
 
 
@@ -15,7 +15,23 @@ class MPU6050(I2CDevice):
     interfaces=("i2c",),
     description="3-axis accelerometer + 3-axis gyroscope + temperature sensor",
     default_address=0x68,
+    candidate_addresses=(0x68, 0x69),
   )
+
+  @classmethod
+  async def safe_probe(cls, client, bus: int, address: int, speed_hz: int = 100000) -> ProbeResult:
+    if address not in cls.metadata.candidate_addresses:
+      return ProbeResult(False, 0.0, "address is not an MPU6050 address")
+    try:
+      await client.i2c_init(bus, speed_hz)
+      data = await client.i2c_write_read(bus, address, bytes([0x75]), 1)
+    except Exception as e:
+      return ProbeResult(False, 0.0, f"WHO_AM_I read failed: {e}")
+    if len(data) != 1:
+      return ProbeResult(False, 0.0, "WHO_AM_I returned an invalid length")
+    who = data[0]
+    matched = who in (0x68, 0x69)
+    return ProbeResult(matched, 0.99 if matched else 0.0, f"read-only WHO_AM_I register returned 0x{who:02X}", {"who_am_i": who})
 
   async def initialize(self) -> dict:
     await self.write(bytes([0x6B, 0x00]))
