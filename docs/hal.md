@@ -22,7 +22,8 @@ hmcp_hal_dispatch()
    +--> interrupt/watch callbacks
    +--> I2C callbacks
    +--> SPI callbacks
-   +--> future UART / CAN / storage / ... callbacks
+   +--> UART callbacks
+   +--> future CAN / storage / ... callbacks
 
 hardware ISR / timer
    |
@@ -48,7 +49,7 @@ Registering a HAL enables the corresponding `HMCP_CAP_*` bit automatically. Unre
 | Interrupt | `HMCP_CAP_INTERRUPT` | Yes, D2/D3 external interrupts |
 | I2C | `HMCP_CAP_I2C` | Yes |
 | SPI | `HMCP_CAP_SPI` | Yes |
-| UART | `HMCP_CAP_UART` | No; UART0 is the HMCP transport |
+| UART | `HMCP_CAP_UART` | Core HAL implemented; not registered on Uno because UART0 carries HMCP |
 
 ## GPIO
 
@@ -128,6 +129,41 @@ Commands: `I2C_INIT`, `I2C_WRITE`, `I2C_READ`, `I2C_WRITE_READ`. The Uno adapter
 
 Commands: `SPI_INIT`, `SPI_TRANSFER`. The Uno adapter supports bus 0, modes 0..3, MSB/LSB first, and up to 8 MHz. Chip-select remains GPIO-managed so one SPI bus can serve arbitrary devices.
 
+## UART
+
+The UART HAL is fully implemented in `hmcp-core`. Registering it automatically adds `HMCP_CAP_UART`.
+
+```c
+hmcp_uart_hal_t uart = {
+  .init = uart_init,
+  .write = uart_write,
+  .read = uart_read
+};
+hmcp_hal_register_uart(&uart);
+```
+
+Commands:
+
+| Command | Request payload | Response payload |
+| --- | --- | --- |
+| `UART_INIT` | `bus:u8, baud:u32, data_bits:u8, stop_bits:u8, parity:u8` | empty |
+| `UART_WRITE` | `bus:u8, data:bytes` | empty |
+| `UART_READ` | `bus:u8, max_len:u16` | up to `max_len` bytes |
+
+UART format values:
+
+| Field | Values |
+| --- | --- |
+| `data_bits` | `5..9` |
+| `stop_bits` | `1` or `2` |
+| `parity` | `0=none`, `1=even`, `2=odd` |
+
+`UART_READ` is intentionally bounded by the HMCP packet size. The core currently accepts reads up to 255 bytes in one request. Platforms may return fewer bytes than requested when less data is currently available.
+
+`UART_WRITE` requires the platform HAL to report the number of bytes actually written. A short write is treated as an internal transport failure rather than silently succeeding.
+
+The Python gateway already exposes typed `uart_init`, `uart_write`, and `uart_read` MCP tools. On targets where HMCP itself uses one UART, that bus should not be registered for general UART control unless the transport architecture explicitly supports sharing it.
+
 ## Arduino Uno reference adapter
 
 `test/arduino-uno/src/main.cpp` currently maps:
@@ -140,7 +176,7 @@ Commands: `SPI_INIT`, `SPI_TRANSFER`. The Uno adapter supports bus 0, modes 0..3
 - I2C -> `Wire`
 - SPI -> `SPI`
 
-UART0 is reserved for the HMCP serial transport.
+UART0 is reserved for the HMCP serial transport, so the Uno reference firmware deliberately does not register `hmcp_uart_hal_t` and does not advertise `HMCP_CAP_UART`.
 
 The smoke test validates GPIO, ADC, PWM, capability bits, a one-shot timer event, and interrupt subscribe/unsubscribe commands.
 
@@ -154,4 +190,4 @@ Platforms should return `HMCP_ERR_UNSUPPORTED` when a valid HMCP option is not s
 
 ## Next HALs
 
-Planned additions include UART on boards with a spare UART, CAN, streaming, storage, higher-resolution timers/counters, and other executable subsystems.
+Planned additions include CAN, streaming, storage, higher-resolution timers/counters, and additional reference targets with multiple hardware UARTs.
