@@ -4,6 +4,7 @@ import asyncio
 import struct
 from dataclasses import dataclass
 
+from .capabilities import Capability, has, names
 from .protocol import Packet, decode, encode
 from .transport import Transport
 
@@ -35,6 +36,10 @@ class DeviceInfo:
   device: int
   fw_version: int
   caps: int
+
+  @property
+  def capabilities(self) -> list[str]:
+    return names(self.caps)
 
 
 class HMCPClient:
@@ -73,6 +78,12 @@ class HMCPClient:
         raise HMCPError(f"HMCP status 0x{status:02X}")
       return res.payload[1:]
 
+  def require(self, cap: Capability) -> None:
+    if self.device is None:
+      raise HMCPError("device discovery has not completed")
+    if not has(self.device.caps, cap):
+      raise HMCPError(f"device does not advertise {cap.name.lower()} capability")
+
   async def ping(self) -> bool:
     await self.request(CMD_PING)
     return True
@@ -92,6 +103,58 @@ class HMCPClient:
   async def discover(self) -> DeviceInfo:
     await self.ping()
     return await self.get_device()
+
+  async def gpio_config(self, pin: int, mode: int, pull: int = 0) -> None:
+    self.require(Capability.GPIO)
+    await self.request(CMD_GPIO_CONFIG, struct.pack("<BBB", pin, mode, pull))
+
+  async def gpio_write(self, pin: int, value: bool) -> None:
+    self.require(Capability.GPIO)
+    await self.request(CMD_GPIO_WRITE, struct.pack("<BB", pin, int(value)))
+
+  async def gpio_read(self, pin: int) -> int:
+    self.require(Capability.GPIO)
+    body = await self.request(CMD_GPIO_READ, struct.pack("<B", pin))
+    if len(body) != 1:
+      raise HMCPError("invalid GPIO_READ response")
+    return body[0]
+
+  async def i2c_init(self, bus: int, speed_hz: int) -> None:
+    self.require(Capability.I2C)
+    await self.request(CMD_I2C_INIT, struct.pack("<BI", bus, speed_hz))
+
+  async def i2c_write(self, bus: int, address: int, data: bytes) -> None:
+    self.require(Capability.I2C)
+    await self.request(CMD_I2C_WRITE, struct.pack("<BH", bus, address) + data)
+
+  async def i2c_read(self, bus: int, address: int, length: int) -> bytes:
+    self.require(Capability.I2C)
+    return await self.request(CMD_I2C_READ, struct.pack("<BHH", bus, address, length))
+
+  async def i2c_write_read(self, bus: int, address: int, write_data: bytes, read_length: int) -> bytes:
+    self.require(Capability.I2C)
+    payload = struct.pack("<BHHH", bus, address, len(write_data), read_length) + write_data
+    return await self.request(CMD_I2C_WRITE_READ, payload)
+
+  async def spi_init(self, bus: int, speed_hz: int, mode: int = 0, bit_order: int = 0) -> None:
+    self.require(Capability.SPI)
+    await self.request(CMD_SPI_INIT, struct.pack("<BIBB", bus, speed_hz, mode, bit_order))
+
+  async def spi_transfer(self, bus: int, data: bytes) -> bytes:
+    self.require(Capability.SPI)
+    return await self.request(CMD_SPI_TRANSFER, struct.pack("<BH", bus, len(data)) + data)
+
+  async def uart_init(self, bus: int, baud: int, data_bits: int = 8, stop_bits: int = 1, parity: int = 0) -> None:
+    self.require(Capability.UART)
+    await self.request(CMD_UART_INIT, struct.pack("<BIBBB", bus, baud, data_bits, stop_bits, parity))
+
+  async def uart_write(self, bus: int, data: bytes) -> None:
+    self.require(Capability.UART)
+    await self.request(CMD_UART_WRITE, struct.pack("<B", bus) + data)
+
+  async def uart_read(self, bus: int, length: int) -> bytes:
+    self.require(Capability.UART)
+    return await self.request(CMD_UART_READ, struct.pack("<BH", bus, length))
 
   async def raw(self, cmd: int, payload: bytes = b"") -> bytes:
     return await self.request(cmd, payload)
