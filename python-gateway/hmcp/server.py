@@ -31,11 +31,9 @@ config: GatewayConfig | None = None
 async def lifespan(server: MCPServer) -> AsyncIterator[GatewayState]:
   if config is None:
     raise RuntimeError("gateway config was not set")
-
   transport = SerialTransport(config.port, config.baud, config.timeout)
   client = HMCPClient(transport, config.timeout)
   await client.open()
-
   try:
     await client.discover()
     yield GatewayState(client)
@@ -66,13 +64,11 @@ def _bus_type(value: str) -> BusType:
 
 @mcp.tool()
 async def hmcp_ping(ctx: Context[GatewayState]) -> dict:
-  """Check whether the connected HMCP device is responding."""
   return {"ok": await _client(ctx).ping()}
 
 
 @mcp.tool()
 async def hmcp_get_device(ctx: Context[GatewayState]) -> dict:
-  """Return HMCP device identity and readable protocol capabilities."""
   dev = await _client(ctx).get_device()
   data = asdict(dev)
   data["capabilities"] = dev.capabilities
@@ -81,28 +77,20 @@ async def hmcp_get_device(ctx: Context[GatewayState]) -> dict:
 
 @mcp.tool()
 async def hmcp_get_capabilities(ctx: Context[GatewayState]) -> dict:
-  """Return raw and readable HMCP capabilities exposed by the connected device."""
   client = _client(ctx)
   if client.device is None:
     await client.get_device()
   dev = client.device
-  return {
-    "bitmap": dev.caps if dev else 0,
-    "hex": f"0x{dev.caps:08X}" if dev else "0x00000000",
-    "features": dev.capabilities if dev else []
-  }
+  return {"bitmap": dev.caps if dev else 0, "hex": f"0x{dev.caps:08X}" if dev else "0x00000000", "features": dev.capabilities if dev else []}
 
 
 @mcp.tool()
 async def hmcp_get_descriptor(ctx: Context[GatewayState]) -> dict:
-  """Return the board descriptor summary including pin and bus counts."""
-  desc = await _client(ctx).get_descriptor()
-  return asdict(desc)
+  return asdict(await _client(ctx).get_descriptor())
 
 
 @mcp.tool()
 async def hmcp_get_pin_info(pin: int, ctx: Context[GatewayState]) -> dict:
-  """Return physical capabilities and channel mappings for one board pin."""
   info = await _client(ctx).get_pin_info(pin)
   data = asdict(info)
   data["capabilities"] = info.capabilities
@@ -111,7 +99,6 @@ async def hmcp_get_pin_info(pin: int, ctx: Context[GatewayState]) -> dict:
 
 @mcp.tool()
 async def hmcp_list_pins(ctx: Context[GatewayState]) -> list[dict]:
-  """Return descriptor information for every board pin."""
   result = []
   for info in await _client(ctx).list_pins():
     data = asdict(info)
@@ -122,7 +109,6 @@ async def hmcp_list_pins(ctx: Context[GatewayState]) -> list[dict]:
 
 @mcp.tool()
 async def hmcp_get_bus_info(bus_type: str, index: int, ctx: Context[GatewayState]) -> dict:
-  """Return bus speed and pin routing for an I2C, SPI, UART, or CAN instance."""
   info = await _client(ctx).get_bus_info(_bus_type(bus_type), index)
   data = asdict(info)
   data["type_name"] = info.type_name
@@ -131,35 +117,43 @@ async def hmcp_get_bus_info(bus_type: str, index: int, ctx: Context[GatewayState
 
 @mcp.tool()
 async def gpio_config(pin: int, mode: int, pull: int, ctx: Context[GatewayState]) -> dict:
-  """Configure one GPIO pin. mode and pull use HMCP numeric enums."""
   await _client(ctx).gpio_config(pin, mode, pull)
   return {"ok": True, "pin": pin, "mode": mode, "pull": pull}
 
 
 @mcp.tool()
 async def gpio_write(pin: int, value: bool, ctx: Context[GatewayState]) -> dict:
-  """Set one GPIO output low or high."""
   await _client(ctx).gpio_write(pin, value)
   return {"ok": True, "pin": pin, "value": value}
 
 
 @mcp.tool()
 async def gpio_read(pin: int, ctx: Context[GatewayState]) -> dict:
-  """Read one GPIO pin."""
-  value = await _client(ctx).gpio_read(pin)
-  return {"pin": pin, "value": value}
+  return {"pin": pin, "value": await _client(ctx).gpio_read(pin)}
+
+
+@mcp.tool()
+async def adc_read(channel: int, ctx: Context[GatewayState]) -> dict:
+  """Read one ADC channel and return the raw conversion value."""
+  value = await _client(ctx).adc_read(channel)
+  return {"channel": channel, "value": value}
+
+
+@mcp.tool()
+async def pwm_write(pin: int, value: int, max_value: int, ctx: Context[GatewayState]) -> dict:
+  """Write a normalized PWM value. value is scaled against max_value by the target HAL."""
+  await _client(ctx).pwm_write(pin, value, max_value)
+  return {"ok": True, "pin": pin, "value": value, "max_value": max_value}
 
 
 @mcp.tool()
 async def i2c_init(bus: int, speed_hz: int, ctx: Context[GatewayState]) -> dict:
-  """Initialize an I2C bus at the requested clock speed."""
   await _client(ctx).i2c_init(bus, speed_hz)
   return {"ok": True, "bus": bus, "speed_hz": speed_hz}
 
 
 @mcp.tool()
 async def i2c_write(bus: int, address: int, data_hex: str, ctx: Context[GatewayState]) -> dict:
-  """Write hexadecimal bytes to an I2C address."""
   data = _bytes(data_hex)
   await _client(ctx).i2c_write(bus, address, data)
   return {"ok": True, "bus": bus, "address": address, "written": len(data)}
@@ -167,42 +161,36 @@ async def i2c_write(bus: int, address: int, data_hex: str, ctx: Context[GatewayS
 
 @mcp.tool()
 async def i2c_read(bus: int, address: int, length: int, ctx: Context[GatewayState]) -> dict:
-  """Read bytes from an I2C address."""
   data = await _client(ctx).i2c_read(bus, address, length)
   return {"bus": bus, "address": address, "data_hex": data.hex().upper(), "length": len(data)}
 
 
 @mcp.tool()
 async def i2c_write_read(bus: int, address: int, write_hex: str, read_length: int, ctx: Context[GatewayState]) -> dict:
-  """Perform a combined I2C write then repeated-start read transaction."""
   data = await _client(ctx).i2c_write_read(bus, address, _bytes(write_hex), read_length)
   return {"bus": bus, "address": address, "data_hex": data.hex().upper(), "length": len(data)}
 
 
 @mcp.tool()
 async def spi_init(bus: int, speed_hz: int, mode: int, bit_order: int, ctx: Context[GatewayState]) -> dict:
-  """Initialize an SPI bus. mode is 0..3 and bit_order is an HMCP numeric enum."""
   await _client(ctx).spi_init(bus, speed_hz, mode, bit_order)
   return {"ok": True, "bus": bus, "speed_hz": speed_hz, "mode": mode, "bit_order": bit_order}
 
 
 @mcp.tool()
 async def spi_transfer(bus: int, data_hex: str, ctx: Context[GatewayState]) -> dict:
-  """Perform a full duplex SPI transfer."""
   data = await _client(ctx).spi_transfer(bus, _bytes(data_hex))
   return {"bus": bus, "data_hex": data.hex().upper(), "length": len(data)}
 
 
 @mcp.tool()
 async def uart_init(bus: int, baud: int, data_bits: int, stop_bits: int, parity: int, ctx: Context[GatewayState]) -> dict:
-  """Initialize a UART instance with HMCP serial settings."""
   await _client(ctx).uart_init(bus, baud, data_bits, stop_bits, parity)
   return {"ok": True, "bus": bus, "baud": baud}
 
 
 @mcp.tool()
 async def uart_write(bus: int, data_hex: str, ctx: Context[GatewayState]) -> dict:
-  """Write raw hexadecimal bytes to a UART instance."""
   data = _bytes(data_hex)
   await _client(ctx).uart_write(bus, data)
   return {"ok": True, "bus": bus, "written": len(data)}
@@ -210,14 +198,12 @@ async def uart_write(bus: int, data_hex: str, ctx: Context[GatewayState]) -> dic
 
 @mcp.tool()
 async def uart_read(bus: int, length: int, ctx: Context[GatewayState]) -> dict:
-  """Read up to the requested number of bytes from a UART instance."""
   data = await _client(ctx).uart_read(bus, length)
   return {"bus": bus, "data_hex": data.hex().upper(), "length": len(data)}
 
 
 @mcp.tool()
 async def hmcp_raw_call(cmd: int, payload_hex: str, ctx: Context[GatewayState]) -> dict:
-  """Send one raw HMCP command for protocol development and device-specific extensions."""
   if cmd < 0 or cmd > 0xFFFF:
     raise ValueError("cmd must be in range 0..65535")
   body = await _client(ctx).raw(cmd, _bytes(payload_hex))
