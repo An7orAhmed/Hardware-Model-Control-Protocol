@@ -4,7 +4,7 @@ The HAL execution layer connects protocol commands to platform-specific hardware
 
 ## Design
 
-`hmcp-core` owns command validation, payload decoding, dispatch, response formatting, and executable capability tracking. Board or platform firmware registers callback tables that perform the actual hardware operation.
+`hmcp-core` owns command validation, payload decoding, dispatch, response formatting, executable capability tracking, and the fixed asynchronous event queue. Board or platform firmware registers callback tables that perform the actual hardware operation.
 
 ```text
 HMCP request
@@ -18,9 +18,19 @@ hmcp_hal_dispatch()
    +--> GPIO callbacks
    +--> ADC callbacks
    +--> PWM callbacks
+   +--> timer callbacks
+   +--> interrupt/watch callbacks
    +--> I2C callbacks
    +--> SPI callbacks
-   +--> future UART / CAN / timer / event callbacks
+   +--> future UART / CAN / storage / ... callbacks
+
+hardware ISR / timer
+   |
+   v
+hmcp_event_push()
+   |
+   v
+firmware main loop -> EVENT frame -> gateway
 ```
 
 Descriptors remain separate from HAL execution. A descriptor describes physical hardware and routing; a HAL registration means that feature is actually executable through HMCP.
@@ -34,6 +44,8 @@ Registering a HAL enables the corresponding `HMCP_CAP_*` bit automatically. Unre
 | GPIO | `HMCP_CAP_GPIO` | Yes |
 | ADC | `HMCP_CAP_ADC` | Yes, 6 channels / 10-bit |
 | PWM | `HMCP_CAP_PWM` | Yes, descriptor-validated PWM pins |
+| Timer | `HMCP_CAP_TIMER` | Yes, 4 software timers |
+| Interrupt | `HMCP_CAP_INTERRUPT` | Yes, D2/D3 external interrupts |
 | I2C | `HMCP_CAP_I2C` | Yes |
 | SPI | `HMCP_CAP_SPI` | Yes |
 | UART | `HMCP_CAP_UART` | No; UART0 is the HMCP transport |
@@ -60,15 +72,53 @@ hmcp_pwm_hal_t pwm = { .write = pwm_write };
 hmcp_hal_register_pwm(&pwm);
 ```
 
-`PWM_WRITE` request payload is:
+`PWM_WRITE` request payload is `pin:u8, value:u16, max_value:u16`. The normalized `value/max_value` representation lets each platform scale to its native PWM resolution.
 
-```text
-pin:u8, value:u16, max_value:u16
+The Arduino Uno adapter validates the requested pin against the board descriptor and scales the value to Arduino's 8-bit `analogWrite()` range.
+
+## Timers
+
+```c
+hmcp_timer_hal_t timer = {
+  .start = timer_start,
+  .stop = timer_stop
+};
+hmcp_hal_register_timer(&timer);
 ```
 
-This normalized representation avoids forcing every MCU to expose the same native PWM resolution. The target HAL scales `value/max_value` to its native implementation.
+Commands:
 
-The Arduino Uno adapter validates the requested pin against the board descriptor and scales the value to Arduino's 8-bit `analogWrite()` range. For example `value=128, max_value=255` is approximately 50% duty cycle.
+| Command | Payload |
+| --- | --- |
+| `TIMER_START` | `timer_id:u8, period_ms:u32, periodic:u8` |
+| `TIMER_STOP` | `timer_id:u8` |
+
+A timer expiry is reported asynchronously as `EVENT_TIMER` with `timer_id:u8, timestamp_ms:u32`.
+
+The Uno reference firmware exposes four non-hard-real-time software timers using `millis()`. They are suitable for agent scheduling and automation but not precise waveform generation.
+
+## GPIO interrupt subscriptions
+
+```c
+hmcp_interrupt_hal_t irq = {
+  .watch = gpio_watch,
+  .unwatch = gpio_unwatch
+};
+hmcp_hal_register_interrupt(&irq);
+```
+
+Commands:
+
+| Command | Payload |
+| --- | --- |
+| `GPIO_WATCH` | `pin:u8, edge:u8` |
+| `GPIO_UNWATCH` | `pin:u8` |
+
+`edge` is `1=rising`, `2=falling`, or `3=change`.
+
+An edge is reported as `EVENT_GPIO_EDGE` with `pin:u8, value:u8, timestamp_ms:u32`.
+
+On Arduino Uno only D2 and D3 expose the external interrupt path used by this reference adapter. The ISR only enqueues an event; the main loop performs HMCP transport output.
 
 ## I2C
 
@@ -85,17 +135,23 @@ Commands: `SPI_INIT`, `SPI_TRANSFER`. The Uno adapter supports bus 0, modes 0..3
 - GPIO -> `pinMode`, `digitalWrite`, `digitalRead`
 - ADC -> `analogRead`
 - PWM -> `analogWrite`
+- Timer -> `millis()`-based scheduler
+- GPIO interrupt -> `attachInterrupt` on D2/D3
 - I2C -> `Wire`
 - SPI -> `SPI`
 
 UART0 is reserved for the HMCP serial transport.
 
-The smoke test validates GPIO, confirms ADC/PWM capability bits, reads A0, writes approximately 50% PWM to D9, then disables PWM output.
+The smoke test validates GPIO, ADC, PWM, capability bits, a one-shot timer event, and interrupt subscribe/unsubscribe commands.
+
+## Event queue
+
+`hmcp-core` uses a fixed, heap-free event queue. By default it stores 8 events with up to 16 payload bytes each. See `docs/events.md` for framing, queue behavior, and gateway handling.
 
 ## Error behavior
 
-Platforms should return `HMCP_ERR_UNSUPPORTED` when a valid HMCP option is not supported by that hardware, `HMCP_ERR_INVALID_ARG` for malformed or invalid requests, and `HMCP_ERR_INTERNAL` for failed hardware transactions.
+Platforms should return `HMCP_ERR_UNSUPPORTED` when a valid HMCP option is not supported by that hardware, `HMCP_ERR_INVALID_ARG` for malformed or invalid requests, `HMCP_ERR_BUSY` for queue/resource exhaustion, and `HMCP_ERR_INTERNAL` for failed hardware transactions.
 
 ## Next HALs
 
-Planned additions include UART on boards with a spare UART, timers, interrupt/event subscriptions, CAN, streaming, storage, and other executable subsystems.
+Planned additions include UART on boards with a spare UART, CAN, streaming, storage, higher-resolution timers/counters, and other executable subsystems.
