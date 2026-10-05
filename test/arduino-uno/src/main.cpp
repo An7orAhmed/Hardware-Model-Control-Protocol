@@ -32,7 +32,7 @@ void setup() {
   d.family = 0x0001;
   d.device = 0x0001;
   d.fw_version = 0x0001;
-  d.caps = 0x0000000Fu;
+  d.caps = 0;
   hmcp_set_device(&d);
 }
 
