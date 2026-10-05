@@ -2,6 +2,7 @@
 #include <string.h>
 
 static hmcp_device_t dev;
+static hmcp_handler_t ext_handler;
 
 static uint16_t rd16(const uint8_t *p) {
   return (uint16_t)p[0] | ((uint16_t)p[1] << 8);
@@ -87,6 +88,10 @@ void hmcp_set_device(const hmcp_device_t *d) {
     dev = *d;
 }
 
+void hmcp_set_handler(hmcp_handler_t handler) {
+  ext_handler = handler;
+}
+
 hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *out_len) {
   if (!req || !out || !out_len)
     return HMCP_ERR_INVALID_ARG;
@@ -117,6 +122,9 @@ hmcp_status_t hmcp_dispatch(const hmcp_packet_t *req, uint8_t *out, uint16_t *ou
     *out_len = 4;
     return HMCP_OK;
   }
+
+  if (ext_handler)
+    return ext_handler(req, out, out_len);
 
   return HMCP_ERR_UNSUPPORTED;
 }
