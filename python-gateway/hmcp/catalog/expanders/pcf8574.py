@@ -13,6 +13,7 @@ class PCF8574(I2CDevice):
     interfaces=("i2c",),
     description="Quasi-bidirectional 8-bit remote I/O expander",
     default_address=0x20,
+    candidate_addresses=tuple(range(0x20, 0x28)) + tuple(range(0x38, 0x40)),
   )
 
   async def write_port(self, value: int) -> None:
