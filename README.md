@@ -9,7 +9,7 @@ The protocol is designed for low-resource microcontrollers where JSON, plain-tex
 - transport-independent binary framing
 - small MCU footprint
 - no heap allocation required in the core protocol path
-- common commands for GPIO, ADC, PWM, I2C, SPI, UART, CAN, and other peripherals
+- common commands for GPIO, ADC, PWM, timers, I2C, SPI, UART, CAN, and other peripherals
 - chip, board, pin, bus, and capability discovery at runtime
 - request, response, event, and streaming support
 - safe abstraction for agents, test tools, remote labs, and hardware automation
@@ -51,7 +51,8 @@ MCU + hmcp-core
         |
         +-- descriptor layer
         +-- HAL execution layer
-        +-- GPIO / ADC / PWM
+        +-- fixed event queue
+        +-- GPIO / ADC / PWM / timers / interrupts
         +-- I2C / SPI / UART / ...
 ```
 
@@ -83,12 +84,12 @@ Physical descriptors and executable capabilities are intentionally separate. A d
 | ADC | `0x0300..0x03FF` | ADC channel mapping | `adc_read` | ✅ 6 channels, 10-bit |
 | DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | ❌ |
 | PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ normalized to 8-bit Arduino PWM |
-| Timer | `0x0600..0x06FF` | Supported by schema | Capability discovery | Planned |
+| Timer | `0x0600..0x06FF` | Generic HAL | `timer_start`, `timer_stop` | ✅ 4 software timers |
 | I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools | ✅ up to 400 kHz |
 | SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ up to 8 MHz |
 | UART | `0x0900..0x09FF` | Bus routing + max baud | Typed tools | Descriptor only; UART0 is HMCP transport |
 | CAN | `0x0A00..0x0AFF` | Bus descriptor type defined | Capability discovery | Planned |
-| Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | Future event tools | Planned |
+| Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | `gpio_watch`, `gpio_unwatch`, `hmcp_next_event` | ✅ D2/D3 external interrupts |
 | DMA | `0x0C00..0x0CFF` | Capability bit defined | Capability discovery | Planned |
 | Memory | `0x0D00..0x0DFF` | Capability bit defined | Raw call available | Planned / privileged |
 | Clock | `0x0E00..0x0EFF` | Capability bit defined | Capability discovery | Planned |
@@ -136,6 +137,23 @@ A capability bit means the connected firmware can execute that HMCP feature now.
 | `GET_PIN_INFO` | Pin capabilities and ADC/PWM mappings |
 | `GET_BUS_INFO` | I2C/SPI/UART/CAN routing and speed information |
 
+## Reactive events
+
+HMCP responses and asynchronous events share the same binary framing. Responses use flag `0x01`; events use flag `0x02` with sequence ID `0`.
+
+Current reactive commands/events:
+
+| Item | ID | Purpose |
+| --- | --- | --- |
+| `TIMER_START` | `0x0601` | Start one-shot/periodic timer |
+| `TIMER_STOP` | `0x0602` | Stop timer |
+| `GPIO_WATCH` | `0x0B01` | Subscribe to rising/falling/change edge |
+| `GPIO_UNWATCH` | `0x0B02` | Remove GPIO subscription |
+| `EVENT_TIMER` | `0x0B80` | Timer expiry notification |
+| `EVENT_GPIO_EDGE` | `0x0B81` | GPIO edge notification |
+
+`hmcp-core` contains a fixed, heap-free event queue. ISRs enqueue compact events; firmware sends them later from normal execution context. See `docs/events.md`.
+
 ## Example: Arduino Uno over serial
 
 Build and flash:
@@ -152,7 +170,7 @@ python3 -m pip install pyserial
 python3 smoke.py /dev/tty.usbmodemXXXX
 ```
 
-The smoke test verifies GPIO, ADC, and PWM execution. It reads A0 and drives PWM on D9 before disabling it.
+The smoke test verifies GPIO, ADC, PWM, timer capability/event delivery, and GPIO interrupt subscribe/unsubscribe.
 
 Install and run the MCP gateway:
 
@@ -191,17 +209,20 @@ Example agent workflow:
 3. hmcp_get_descriptor()
 4. hmcp_list_pins()
 5. adc_read(channel=0)
-6. hmcp_get_pin_info(pin=9)
-7. pwm_write(pin=9, value=128, max_value=255)
+6. pwm_write(pin=9, value=128, max_value=255)
+7. timer_start(timer_id=0, period_ms=1000, periodic=true)
+8. hmcp_next_event(timeout_ms=2000)
+9. gpio_watch(pin=2, edge=3)
+10. hmcp_next_event(timeout_ms=5000)
 ```
 
 Example natural-language task:
 
 ```text
-Inspect the connected board, read analog channel A0, choose a valid PWM pin, and set it to approximately 50% duty cycle.
+Inspect the board, monitor D2 for changes, and tell me when its logic level changes. Also emit a heartbeat every second.
 ```
 
-The agent can derive valid pins and resources from descriptor data instead of hard-coding Arduino Uno knowledge.
+The agent can discover valid hardware resources, configure reactive behavior, and consume events without continuously polling GPIO state.
 
 ## Current status
 
@@ -212,17 +233,18 @@ Implemented foundations include:
 - chip and board descriptors
 - pin and bus discovery
 - dynamic executable capability advertisement
-- HAL execution for GPIO, ADC, PWM, I2C, and SPI
+- HAL execution for GPIO, ADC, PWM, timers, interrupts, I2C, and SPI
+- fixed MCU asynchronous event queue
 - Arduino Uno reference HAL implementation
 - serial HMCP transport
-- Python HMCP client
+- Python HMCP client with event-aware response handling
 - MCP gateway with stdio and Streamable HTTP
-- typed gateway tools for GPIO, ADC, PWM, I2C, SPI, and UART
+- typed gateway tools for GPIO, ADC, PWM, timers, events, I2C, SPI, and UART
 - raw HMCP calls for development and extensions
 
-Next areas include timers, interrupt/event subscriptions, streaming, spare-UART targets, CAN, and resource ownership/conflict management.
+Next areas include continuous streaming, spare-UART targets, CAN, resource ownership/conflict management, and batch/local automation execution.
 
-See `docs/` for wire-level and HAL details.
+See `docs/` for wire-level, HAL, and event details.
 
 ## License
 
