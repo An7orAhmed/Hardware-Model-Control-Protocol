@@ -22,6 +22,10 @@ def get(key: str) -> type[GatewayDevice]:
     raise KeyError(f"unknown gateway device: {key}") from e
 
 
+def classes() -> tuple[type[GatewayDevice], ...]:
+  return tuple(_REGISTRY[key] for key in sorted(_REGISTRY))
+
+
 def create(key: str, client, **config: Any):
   return get(key)(client, **config)
 
@@ -37,5 +41,6 @@ def list_devices() -> list[dict[str, Any]]:
       "interfaces": list(meta.interfaces),
       "description": meta.description,
       "default_address": meta.default_address,
+      "candidate_addresses": list(meta.candidate_addresses),
     })
   return rows
