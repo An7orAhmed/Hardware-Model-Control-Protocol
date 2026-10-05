@@ -16,9 +16,11 @@ hmcp_dispatch()
 hmcp_hal_dispatch()
    |
    +--> GPIO callbacks
+   +--> ADC callbacks
+   +--> PWM callbacks
    +--> I2C callbacks
    +--> SPI callbacks
-   +--> future ADC / PWM / UART / CAN / ... callbacks
+   +--> future UART / CAN / timer / event callbacks
 ```
 
 Descriptors remain separate from HAL execution. A descriptor describes physical hardware and routing; a HAL registration means that feature is actually executable through HMCP.
@@ -27,99 +29,73 @@ Descriptors remain separate from HAL execution. A descriptor describes physical 
 
 Registering a HAL enables the corresponding `HMCP_CAP_*` bit automatically. Unregistering it removes the bit. This keeps `GET_CAPS` aligned with what the current firmware can actually execute.
 
-Currently implemented HAL groups:
-
 | HAL | Capability bit | Arduino Uno reference adapter |
 | --- | --- | --- |
 | GPIO | `HMCP_CAP_GPIO` | Yes |
+| ADC | `HMCP_CAP_ADC` | Yes, 6 channels / 10-bit |
+| PWM | `HMCP_CAP_PWM` | Yes, descriptor-validated PWM pins |
 | I2C | `HMCP_CAP_I2C` | Yes |
 | SPI | `HMCP_CAP_SPI` | Yes |
-| UART | `HMCP_CAP_UART` | Not on Uno test because UART0 is the HMCP transport |
+| UART | `HMCP_CAP_UART` | No; UART0 is the HMCP transport |
 
-## GPIO HAL
+## GPIO
 
-```c
-hmcp_gpio_hal_t gpio = {
-  .config = gpio_config,
-  .write = gpio_write,
-  .read = gpio_read
-};
+Commands: `GPIO_CONFIG`, `GPIO_WRITE`, `GPIO_READ`.
 
-hmcp_hal_register_gpio(&gpio);
-```
-
-| Command | Request payload | Response payload |
-| --- | --- | --- |
-| `GPIO_CONFIG` | `pin:u8, mode:u8, pull:u8` | empty |
-| `GPIO_WRITE` | `pin:u8, value:u8` | empty |
-| `GPIO_READ` | `pin:u8` | `value:u8` |
-
-GPIO enums:
-
-| Field | Value | Meaning |
-| --- | ---: | --- |
-| `mode` | `0` | input |
-| `mode` | `1` | output |
-| `pull` | `0` | none |
-| `pull` | `1` | pull-up |
-| `pull` | `2` | pull-down, if supported by platform |
-
-## I2C HAL
+## ADC
 
 ```c
-hmcp_i2c_hal_t i2c = {
-  .init = i2c_init,
-  .write = i2c_write,
-  .read = i2c_read,
-  .write_read = i2c_write_read
-};
-
-hmcp_hal_register_i2c(&i2c);
+hmcp_adc_hal_t adc = { .read = adc_read };
+hmcp_hal_register_adc(&adc);
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `I2C_INIT` | Initialize a bus and speed |
-| `I2C_WRITE` | Write bytes to an address |
-| `I2C_READ` | Read bytes from an address |
-| `I2C_WRITE_READ` | Combined write + repeated-start read |
+`ADC_READ` request payload is `channel:u8`. The response payload is the raw conversion result as little-endian `u16`.
 
-The Arduino Uno adapter supports bus `0`, 7-bit addresses, up to 400 kHz, and transactions up to 32 bytes because of the AVR Wire buffer.
+The Arduino Uno adapter exposes channels `0..5`, mapped to A0..A5, using the ATmega328P 10-bit ADC. Returned values are therefore `0..1023`.
 
-## SPI HAL
+## PWM
 
 ```c
-hmcp_spi_hal_t spi = {
-  .init = spi_init,
-  .transfer = spi_transfer
-};
-
-hmcp_hal_register_spi(&spi);
+hmcp_pwm_hal_t pwm = { .write = pwm_write };
+hmcp_hal_register_pwm(&pwm);
 ```
 
-| Command | Purpose |
-| --- | --- |
-| `SPI_INIT` | Set bus speed, mode, and bit order |
-| `SPI_TRANSFER` | Full-duplex transfer |
+`PWM_WRITE` request payload is:
 
-The Arduino Uno adapter supports bus `0`, modes 0..3, MSB/LSB first, and up to 8 MHz. Chip select is intentionally not embedded in the SPI command; agents or applications can manage CS through GPIO so arbitrary devices and multi-device buses remain possible.
+```text
+pin:u8, value:u16, max_value:u16
+```
+
+This normalized representation avoids forcing every MCU to expose the same native PWM resolution. The target HAL scales `value/max_value` to its native implementation.
+
+The Arduino Uno adapter validates the requested pin against the board descriptor and scales the value to Arduino's 8-bit `analogWrite()` range. For example `value=128, max_value=255` is approximately 50% duty cycle.
+
+## I2C
+
+Commands: `I2C_INIT`, `I2C_WRITE`, `I2C_READ`, `I2C_WRITE_READ`. The Uno adapter supports bus 0, 7-bit addresses, up to 400 kHz, and up to 32-byte Wire transactions.
+
+## SPI
+
+Commands: `SPI_INIT`, `SPI_TRANSFER`. The Uno adapter supports bus 0, modes 0..3, MSB/LSB first, and up to 8 MHz. Chip-select remains GPIO-managed so one SPI bus can serve arbitrary devices.
 
 ## Arduino Uno reference adapter
 
-`test/arduino-uno/src/main.cpp` is the first reference platform integration. It maps:
+`test/arduino-uno/src/main.cpp` currently maps:
 
-- GPIO to `pinMode`, `digitalWrite`, `digitalRead`
-- I2C to `Wire`
-- SPI to `SPI`
+- GPIO -> `pinMode`, `digitalWrite`, `digitalRead`
+- ADC -> `analogRead`
+- PWM -> `analogWrite`
+- I2C -> `Wire`
+- SPI -> `SPI`
 
-UART0 is reserved for the HMCP serial transport, so `HMCP_CAP_UART` is not registered on this test firmware even though the physical descriptor reports the UART pins.
+UART0 is reserved for the HMCP serial transport.
 
-The smoke test validates GPIO by configuring D13 as output, driving the built-in LED high, reading it, driving it low, and reading it again.
+The smoke test validates GPIO, confirms ADC/PWM capability bits, reads A0, writes approximately 50% PWM to D9, then disables PWM output.
 
 ## Error behavior
 
 Platforms should return `HMCP_ERR_UNSUPPORTED` when a valid HMCP option is not supported by that hardware, `HMCP_ERR_INVALID_ARG` for malformed or invalid requests, and `HMCP_ERR_INTERNAL` for failed hardware transactions.
 
-## Planned HALs
+## Next HALs
 
-The same registration model will be extended to ADC, PWM, UART, timers, interrupts/events, CAN, storage, streaming, and other executable subsystems.
+Planned additions include UART on boards with a spare UART, timers, interrupt/event subscriptions, CAN, streaming, storage, and other executable subsystems.
