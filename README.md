@@ -35,6 +35,9 @@ python-gateway/
       actuators/
       storage/
 docs/
+  hardware/
+    chips/
+    boards/
 test/
 LICENSE
 README.md
@@ -70,58 +73,20 @@ MCU + hmcp-core
         +-- I2C / SPI / UART / ...
 ```
 
-## Supported devices and descriptors
+## Hardware support and descriptors
 
-| Type | Device | Descriptor file | Status |
-| --- | --- | --- | --- |
-| Chip | ATmega328P | `hmcp-core/src/descriptors/chips/atmega328p.c` | Initial descriptor |
-| Chip | ATmega2560 | `hmcp-core/src/descriptors/chips/atmega2560.c` | Initial descriptor |
-| Board | Arduino Uno | `hmcp-core/src/descriptors/boards/arduino_uno.c` | Descriptor + PlatformIO reference target |
-| Board | Arduino Mega 2560 | `hmcp-core/src/descriptors/boards/arduino_mega2560.c` | Descriptor + multi-UART reference target |
+Chip and board support is maintained separately because it is expected to grow continuously.
 
-### Arduino Uno descriptor summary
+See **[Hardware Support and Descriptors](docs/hardware/README.md)** for:
 
-| Resource | Described |
-| --- | ---: |
-| Exposed pins | 20 |
-| ADC channels | 6 |
-| PWM channels | 6 |
-| I2C buses | 1 |
-| SPI buses | 1 |
-| UART buses | 1 |
+- supported chip descriptors;
+- supported board descriptors;
+- per-board reference HAL execution status;
+- bus and pin mappings;
+- transport resource reservations;
+- one dedicated Markdown page for every supported chip and board.
 
-### Arduino Mega 2560 descriptor summary
-
-| Resource | Described |
-| --- | ---: |
-| Exposed pins | 70 |
-| ADC channels | 16 |
-| PWM channels | 15 |
-| I2C buses | 1 |
-| SPI buses | 1 |
-| UART buses | 4 |
-
-Physical descriptors and executable capabilities are intentionally separate. A descriptor may report a silicon/board feature even when the current firmware has not registered a HAL for it.
-
-## Peripheral support
-
-| Peripheral | Command space | Descriptor support | Gateway API | Reference execution |
-| --- | --- | --- | --- | --- |
-| GPIO | `0x0200..0x02FF` | Pin capability flags | Typed tools | ✅ Uno |
-| ADC | `0x0300..0x03FF` | ADC channel mapping | `adc_read` | ✅ Uno, 6 channels / 10-bit |
-| DAC | `0x0400..0x04FF` | Supported by schema | Capability discovery | ❌ |
-| PWM | `0x0500..0x05FF` | PWM pin/channel mapping | `pwm_write` | ✅ Uno |
-| Timer | `0x0600..0x06FF` | Generic HAL | `timer_start`, `timer_stop` | ✅ Uno, 4 software timers |
-| I2C | `0x0700..0x07FF` | Bus routing + max speed | Typed tools + safe scanner | ✅ Uno up to 400 kHz |
-| SPI | `0x0800..0x08FF` | Bus routing + max speed | Typed tools | ✅ Uno up to 8 MHz |
-| UART | `0x0900..0x09FF` | Bus routing + max baud | `uart_init`, `uart_write`, `uart_read` | ✅ Mega UART1-UART3; UART0 reserved for HMCP |
-| CAN | `0x0A00..0x0AFF` | Bus descriptor type defined | Capability discovery | Planned |
-| Interrupt / events | `0x0B00..0x0BFF` | Pin interrupt flags | `gpio_watch`, `gpio_unwatch`, `hmcp_next_event` | ✅ Uno D2/D3 |
-| DMA | `0x0C00..0x0CFF` | Capability bit defined | Capability discovery | Planned |
-| Memory | `0x0D00..0x0DFF` | Capability bit defined | Raw call available | Planned / privileged |
-| Clock | `0x0E00..0x0EFF` | Capability bit defined | Capability discovery | Planned |
-| Power | `0x0F00..0x0FFF` | Capability bit defined | Capability discovery | Planned |
-| Device-specific | `0x1000..0x1FFF` | Extensible | Raw call available | Platform-defined |
+Physical descriptors and executable capabilities are intentionally separate. A descriptor describes hardware topology, while `GET_CAPS` reports what the currently running firmware can execute.
 
 ## Transport resource conflicts
 
@@ -205,7 +170,7 @@ Current reactive commands/events:
 | `EVENT_TIMER` | `0x0B80` | Timer expiry notification |
 | `EVENT_GPIO_EDGE` | `0x0B81` | GPIO edge notification |
 
-`hmcp-core` contains a fixed, heap-free event queue. ISRs enqueue compact events; firmware sends them later from normal execution context. See `docs/events.md`.
+`hmcp-core` contains a fixed, heap-free event queue. ISRs enqueue compact events; firmware sends them later from normal execution context. See [`docs/events.md`](docs/events.md).
 
 ## Gateway device catalog
 
@@ -229,42 +194,18 @@ gateway_i2c_scan(...)
 gateway_i2c_identify(...)
 ```
 
-See `docs/gateway-catalog.md` for driver conventions, safety rules and examples.
+See [`docs/gateway-catalog.md`](docs/gateway-catalog.md) for driver conventions, safety rules and examples.
 
-## Arduino Uno serial reference
+## Reference firmware targets
 
-```bash
-cd test/arduino-uno
-pio run -t upload
-python3 smoke.py /dev/tty.usbmodemXXXX
-```
+Board-specific build instructions, pin mappings, transport reservations, and validation notes are maintained with each board page under [`docs/hardware/boards/`](docs/hardware/boards/).
 
-UART0 is claimed exclusively because it carries HMCP. The Uno has no spare hardware UART, so the UART HAL is not registered there.
-
-## Arduino Mega 2560 multi-UART reference
-
-```bash
-cd test/arduino-mega2560
-pio run -t upload
-```
-
-UART allocation:
+The current reference targets live under:
 
 ```text
-UART0 / Serial  -> HMCP transport, exclusive
-UART1 / Serial1 -> available
-UART2 / Serial2 -> available
-UART3 / Serial3 -> available
+test/arduino-uno/
+test/arduino-mega2560/
 ```
-
-For the UART1 loopback smoke test, connect Mega TX1 pin 18 to RX1 pin 19 and run:
-
-```bash
-python3 -m pip install pyserial
-python3 smoke.py /dev/tty.usbmodemXXXX
-```
-
-The test confirms that UART0 returns `HMCP_ERR_CONFLICT` while UART1 can initialize, transmit, and receive through HMCP.
 
 ## MCP gateway
 
@@ -308,8 +249,7 @@ Implemented foundations include:
 - generic heap-free exclusive resource claims for transport conflict protection
 - `HMCP_ERR_CONFLICT` for protected resources
 - fixed MCU asynchronous event queue
-- Arduino Uno reference HAL implementation
-- Arduino Mega 2560 multi-UART reference implementation
+- reference firmware targets under `test/`
 - serial HMCP transport
 - Python HMCP client with event-aware response handling
 - MCP gateway with stdio and Streamable HTTP
@@ -321,7 +261,7 @@ Implemented foundations include:
 
 Next areas include continuous streaming, more catalog drivers, CAN, richer resource ownership, and batch/local automation execution.
 
-See `docs/` for wire-level, HAL, event, and gateway catalog details.
+See `docs/` for wire-level, HAL, event, hardware, and gateway catalog details.
 
 ## License
 
